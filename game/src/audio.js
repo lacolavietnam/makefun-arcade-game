@@ -1,0 +1,163 @@
+// Synthesised sound: every effect and the music loop are built from oscillators and
+// filtered noise in the Web Audio API — no audio files, nothing fetched. The context
+// is created on the first user gesture, so browsers never block it.
+
+const MUSIC_BPM = 116;
+/** A driving minor-key bass line, one note per eighth note, looping. */
+const BASS_LINE = [55, 0, 55, 65.41, 55, 0, 49, 58.27, 55, 0, 55, 65.41, 82.41, 0, 73.42, 65.41];
+/** A sparse sparkle arpeggio over the bass, one note per eighth note (0 = rest). */
+const ARP_LINE = [440, 0, 523.25, 0, 659.25, 0, 523.25, 0, 440, 0, 587.33, 0, 698.46, 0, 587.33, 523.25];
+
+export function createAudio() {
+  let context = null;
+  let master = null;
+  let musicGain = null;
+  let musicTimer = null;
+  let nextNoteTime = 0;
+  let noteIndex = 0;
+  let muted = false;
+
+  function ensure() {
+    if (context !== null) return true;
+    try {
+      const AudioContextClass = window.AudioContext ?? window.webkitAudioContext;
+      if (!AudioContextClass) return false;
+      context = new AudioContextClass();
+      master = context.createGain();
+      master.gain.value = 0.5;
+      master.connect(context.destination);
+      musicGain = context.createGain();
+      musicGain.gain.value = 0.14;
+      musicGain.connect(master);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function resume() {
+    if (ensure() && context.state === 'suspended') context.resume().catch(() => {});
+  }
+
+  /** A short oscillator blip with an exponential decay. */
+  function blip(type, fromHz, toHz, seconds, volume, when = 0) {
+    if (!ensure()) return;
+    const start = context.currentTime + when;
+    const osc = context.createOscillator();
+    const gain = context.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(Math.max(1, fromHz), start);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(1, toHz), start + seconds);
+    gain.gain.setValueAtTime(volume, start);
+    gain.gain.exponentialRampToValueAtTime(0.0001, start + seconds);
+    osc.connect(gain);
+    gain.connect(master);
+    osc.start(start);
+    osc.stop(start + seconds + 0.02);
+  }
+
+  /** A burst of filtered noise, for explosions and hits. */
+  function noise(seconds, volume, filterHz, when = 0) {
+    if (!ensure()) return;
+    const start = context.currentTime + when;
+    const length = Math.max(1, Math.floor(context.sampleRate * seconds));
+    const buffer = context.createBuffer(1, length, context.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < length; i += 1) data[i] = (Math.random() * 2 - 1) * (1 - i / length);
+    const source = context.createBufferSource();
+    source.buffer = buffer;
+    const filter = context.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = filterHz;
+    const gain = context.createGain();
+    gain.gain.setValueAtTime(volume, start);
+    gain.gain.exponentialRampToValueAtTime(0.0001, start + seconds);
+    source.connect(filter);
+    filter.connect(gain);
+    gain.connect(master);
+    source.start(start);
+  }
+
+  function scheduleMusic() {
+    if (!context) return;
+    const eighth = 60 / MUSIC_BPM / 2;
+    while (nextNoteTime < context.currentTime + 0.25) {
+      const step = noteIndex % BASS_LINE.length;
+      const bass = BASS_LINE[step];
+      const arp = ARP_LINE[step];
+      if (bass > 0) {
+        const osc = context.createOscillator();
+        const gain = context.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.value = bass;
+        gain.gain.setValueAtTime(0.5, nextNoteTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, nextNoteTime + eighth * 0.95);
+        osc.connect(gain);
+        gain.connect(musicGain);
+        osc.start(nextNoteTime);
+        osc.stop(nextNoteTime + eighth);
+      }
+      if (arp > 0) {
+        const osc = context.createOscillator();
+        const gain = context.createGain();
+        osc.type = 'triangle';
+        osc.frequency.value = arp * 2;
+        gain.gain.setValueAtTime(0.16, nextNoteTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, nextNoteTime + eighth * 0.9);
+        osc.connect(gain);
+        gain.connect(musicGain);
+        osc.start(nextNoteTime);
+        osc.stop(nextNoteTime + eighth);
+      }
+      nextNoteTime += eighth;
+      noteIndex += 1;
+    }
+  }
+
+  return {
+    /** Call from any user gesture: unlocks audio and starts the music loop. */
+    unlock() {
+      resume();
+      if (!context || musicTimer !== null) return;
+      nextNoteTime = context.currentTime + 0.05;
+      noteIndex = 0;
+      musicTimer = window.setInterval(scheduleMusic, 90);
+    },
+    toggleMute() {
+      muted = !muted;
+      if (master) master.gain.value = muted ? 0 : 0.5;
+      return muted;
+    },
+    shoot() {
+      blip('square', 880, 220, 0.09, 0.12);
+    },
+    pickup(combo) {
+      const base = 520 * (1 + Math.min(combo, 8) * 0.09);
+      blip('sine', base, base * 1.5, 0.12, 0.22);
+      blip('sine', base * 1.5, base * 2, 0.14, 0.16, 0.06);
+    },
+    explode(big) {
+      noise(big ? 0.5 : 0.28, big ? 0.5 : 0.32, big ? 900 : 1400);
+      blip('sawtooth', big ? 160 : 220, 40, big ? 0.45 : 0.25, 0.3);
+    },
+    hit() {
+      noise(0.3, 0.45, 700);
+      blip('sawtooth', 200, 50, 0.3, 0.35);
+    },
+    powerup() {
+      blip('sine', 440, 440, 0.1, 0.2);
+      blip('sine', 554, 554, 0.1, 0.2, 0.08);
+      blip('sine', 659, 880, 0.16, 0.2, 0.16);
+    },
+    waveClear() {
+      blip('triangle', 523, 523, 0.12, 0.22);
+      blip('triangle', 659, 659, 0.12, 0.22, 0.1);
+      blip('triangle', 784, 784, 0.2, 0.24, 0.2);
+    },
+    gameOver() {
+      blip('sawtooth', 330, 330, 0.22, 0.22);
+      blip('sawtooth', 262, 262, 0.22, 0.22, 0.2);
+      blip('sawtooth', 196, 110, 0.5, 0.24, 0.4);
+    },
+  };
+}
