@@ -30,6 +30,21 @@ export const SHIP = {
   twinSpread: 10,
 };
 
+/** The dash: a violent burst of thrust on Shift. For its fraction of a second the
+ *  ship outruns everything on the field and cannot be hurt; a breath of grace
+ *  follows, then the drive needs time to recharge. It is the escape button — and,
+ *  aimed well, a way to smash straight through a small rock that was in the way. */
+export const DASH = {
+  /** Burst speed, in pixels a second: nearly four times the ship's top speed. */
+  speed: 1560,
+  /** How long the burst lasts, in seconds (about 250 pixels of travel). */
+  seconds: 0.16,
+  /** Seconds from one dash to the next. */
+  cooldown: 1.6,
+  /** Seconds after the burst ends during which the ship still cannot be hurt. */
+  grace: 0.12,
+};
+
 export const LIVES = 3;
 /** An extra-life power-up can never take the ship count past this. */
 export const LIVES_MAX = 5;
@@ -147,8 +162,29 @@ export const WAVE = {
 
 export const BULLET = { life: 1.1 };
 
+/** Meteor showers: mid-wave weather. Once a wave has been running a while, a
+ *  warning flashes and a stream of small rocks rains down from the top of the
+ *  field for a few seconds. The shower's rocks are ordinary small asteroids —
+ *  they split nothing, they pay the usual points, and the wave is not clear
+ *  until they are gone. */
+export const METEOR = {
+  /** Seconds into a wave before the first shower can arrive. */
+  firstAt: 26,
+  /** The gap between one shower and the next, picked at random in this range. */
+  gapMin: 30,
+  gapMax: 48,
+  /** Seconds of warning before the first rock falls. */
+  warnSeconds: 1.6,
+  /** Seconds the stream lasts, and how often a rock drops while it does. */
+  spawnSeconds: 2.6,
+  spawnInterval: 0.26,
+  /** How fast the rocks rain, in pixels a second, straight down with a drift. */
+  fallSpeed: 300,
+  fallSpread: 90,
+};
+
 /** How many particles the pools hold; allocated once, at boot. */
-export const POOL = { bullets: 128, enemyBullets: 96, pods: 10, asteroids: 40, drones: 10, powerups: 8, particles: 384 };
+export const POOL = { bullets: 128, enemyBullets: 96, pods: 10, asteroids: 40, drones: 10, powerups: 8, particles: 384, rings: 24 };
 
 export const PALETTE = {
   backdrop: '#04050d',
@@ -157,6 +193,10 @@ export const PALETTE = {
   nebulaMagenta: '#3a0f3d',
   ship: '#35f0ff',
   shipCore: '#e8feff',
+  dash: '#aef4ff',
+  planet: '#0c1730',
+  planetRim: '#3d7ab8',
+  planetBand: '#12264a',
   bullet: '#8ff7ff',
   enemyBullet: '#ff5d7a',
   pod: '#ffd23d',

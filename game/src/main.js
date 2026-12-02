@@ -8,8 +8,8 @@
 import { BEST_KEY, FIELD, STEP } from './config.js';
 import { createRandom } from './random.js';
 import {
-  createWorld, EVENT_BOSS, EVENT_BOSS_DOWN, EVENT_EXPLODE, EVENT_GRAZE, EVENT_HIT,
-  EVENT_LIFE, EVENT_OVER, EVENT_PICKUP, EVENT_POWERUP, EVENT_SHOOT, EVENT_WAVE,
+  createWorld, EVENT_BOSS, EVENT_BOSS_DOWN, EVENT_DASH, EVENT_EXPLODE, EVENT_GRAZE, EVENT_HIT,
+  EVENT_LIFE, EVENT_OVER, EVENT_PICKUP, EVENT_POWERUP, EVENT_SHOOT, EVENT_SHOWER, EVENT_WAVE,
 } from './world.js';
 import { ACTION_CONFIRM, ACTION_MUTE, ACTION_PAUSE, createInput } from './input.js';
 import { createAudio } from './audio.js';
@@ -107,6 +107,11 @@ function runGame() {
       announce('Dreadnought down.');
     }
     if (events & EVENT_GRAZE) audio.graze();
+    if (events & EVENT_DASH) audio.dash();
+    if (events & EVENT_SHOWER) {
+      audio.shower();
+      announce('Meteor shower incoming.');
+    }
     if (events & EVENT_HIT) {
       audio.hit();
       announce(world.state.lives === 1 ? 'Hit. 1 life left.' : `Hit. ${world.state.lives} lives left.`);
@@ -126,6 +131,7 @@ function runGame() {
     return {
       mx: move.x, my: move.y,
       fire: input.firing(),
+      dash: input.dash(),
       ax: aim.x, ay: aim.y,
     };
   }
@@ -169,7 +175,7 @@ function runGame() {
 
   function step() {
     if (screen === SCREEN_TITLE) {
-      world.step(STEP, { mx: 0, my: 0, fire: false, ax: 640, ay: 200 }, true);
+      world.step(STEP, { mx: 0, my: 0, fire: false, dash: false, ax: 640, ay: 200 }, true);
       return;
     }
     const events = world.step(STEP, controlFromInput(), false);

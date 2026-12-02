@@ -1,11 +1,12 @@
 // Drawing only: the world's state and the current screen in, pixels out. The 1280x720
 // playfield is scaled to fit the window and centred, the margin filled with the backdrop
-// colour. Neon vector shapes with glow, a parallax starfield, a HUD with score, wave,
-// lives and combo pips, the Dreadnought's health bar while it is on the field, and
-// panels for title, pause and game over. Text that holds a number is rebuilt only when
-// the number changes, so a frame allocates nothing.
+// colour. Neon vector shapes with glow, a parallax starfield under drifting nebulae and
+// a rim-lit planet, thruster flames and dash streaks on the ship, shockwave rings from
+// the big deaths, a HUD with score, wave, lives and combo pips, the Dreadnought's health
+// bar while it is on the field, and panels for title, pause and game over. Text that
+// holds a number is rebuilt only when the number changes, so a frame allocates nothing.
 
-import { BOSS, BUTTONS, FIELD, FONT, LIVES_MAX, PALETTE, POD, SHIP } from './config.js';
+import { BOSS, BUTTONS, DASH, FIELD, FONT, LIVES_MAX, PALETTE, POD, SHIP } from './config.js';
 
 export const SCREEN_TITLE = 'title';
 export const SCREEN_PLAY = 'play';
@@ -83,7 +84,8 @@ export function createRenderer(canvas) {
     gradient.addColorStop(1, PALETTE.backdrop);
     context.fillStyle = gradient;
     context.fillRect(0, 0, FIELD.width, FIELD.height);
-    // Two soft nebulae, fixed in the sky.
+    // Three soft nebulae, drifting across the sky so slowly the field feels alive
+    // even when nothing is shooting: each wanders on its own long, slow circuit.
     const nebula = (x, y, radius, color) => {
       const glowGradient = context.createRadialGradient(x, y, 0, x, y, radius);
       glowGradient.addColorStop(0, color);
@@ -91,8 +93,10 @@ export function createRenderer(canvas) {
       context.fillStyle = glowGradient;
       context.fillRect(x - radius, y - radius, radius * 2, radius * 2);
     };
-    nebula(240, 150, 320, 'rgba(14,42,74,0.55)');
-    nebula(1060, 560, 360, 'rgba(58,15,61,0.5)');
+    nebula(240 + Math.sin(elapsed * 0.021) * 46, 150 + Math.cos(elapsed * 0.017) * 30, 320, 'rgba(14,42,74,0.55)');
+    nebula(1060 + Math.cos(elapsed * 0.013) * 52, 560 + Math.sin(elapsed * 0.019) * 34, 360, 'rgba(58,15,61,0.5)');
+    nebula(700 + Math.sin(elapsed * 0.011 + 2.1) * 60, 640 + Math.cos(elapsed * 0.015 + 1.2) * 22, 300, 'rgba(16,58,64,0.42)');
+    drawPlanet(elapsed);
     // Stars drift down slowly, each layer at its own speed, twinkling.
     for (const star of stars) {
       const speed = [6, 12, 22][star.layer];
@@ -105,10 +109,79 @@ export function createRenderer(canvas) {
     context.globalAlpha = 1;
   }
 
+  /** A banded gas giant hanging in the top-right sky: a dark disc, darker bands,
+   *  and a cyan rim where the light catches it. It barely moves — a slow sway —
+   *  so it reads as something far away behind the fight. */
+  function drawPlanet(elapsed) {
+    const x = 1104 + Math.sin(elapsed * 0.01) * 8;
+    const y = 192 + Math.cos(elapsed * 0.008) * 6;
+    const radius = 84;
+    context.save();
+    context.beginPath();
+    context.arc(x, y, radius, 0, Math.PI * 2);
+    context.fillStyle = PALETTE.planet;
+    context.fill();
+    context.clip();
+    context.fillStyle = PALETTE.planetBand;
+    context.fillRect(x - radius, y - 34, radius * 2, 15);
+    context.fillRect(x - radius, y + 8, radius * 2, 11);
+    context.fillRect(x - radius, y + 42, radius * 2, 17);
+    context.restore();
+    context.save();
+    context.strokeStyle = PALETTE.planetRim;
+    context.globalAlpha = 0.75;
+    context.lineWidth = 3;
+    glow(PALETTE.planetRim, 10);
+    context.beginPath();
+    context.arc(x, y, radius - 1, Math.PI * 0.95, Math.PI * 1.62);
+    context.stroke();
+    context.restore();
+  }
+
   function drawShip(state) {
     const ship = state.ship;
     // Blink while invulnerable after a hit: hidden on every other tenth of a second.
     if (ship.invulnerable > 0 && Math.floor(ship.invulnerable * 10) % 2 === 0) return;
+    // The thruster flame: a flickering tongue behind the hull, opposite the way
+    // the ship is actually moving, longer the faster it goes.
+    const speed = Math.hypot(ship.vx, ship.vy);
+    if (speed > 90) {
+      const back = Math.atan2(ship.vy, ship.vx) + Math.PI;
+      const flame = 13 + speed * 0.028 + Math.sin(state.elapsed * 42) * 3.5;
+      const baseX = ship.x + Math.cos(back) * 10;
+      const baseY = ship.y + Math.sin(back) * 10;
+      const sideX = Math.cos(back + Math.PI / 2) * 6;
+      const sideY = Math.sin(back + Math.PI / 2) * 6;
+      context.save();
+      glow(PALETTE.ship, 12);
+      context.fillStyle = PALETTE.ship;
+      context.globalAlpha = 0.8;
+      context.beginPath();
+      context.moveTo(baseX + sideX, baseY + sideY);
+      context.lineTo(baseX + Math.cos(back) * flame, baseY + Math.sin(back) * flame);
+      context.lineTo(baseX - sideX, baseY - sideY);
+      context.closePath();
+      context.fill();
+      context.restore();
+    }
+    // Mid-dash, the ship drags three bright streaks behind it, the way a
+    // charger's dash does: the speed is the picture.
+    if (ship.dashTime > 0) {
+      context.save();
+      context.globalAlpha = 0.55;
+      context.strokeStyle = PALETTE.dash;
+      context.lineWidth = 3;
+      glow(PALETTE.dash, 10);
+      for (const side of [-11, 0, 11]) {
+        const px = -ship.dashDirY * side;
+        const py = ship.dashDirX * side;
+        context.beginPath();
+        context.moveTo(ship.x + px - ship.dashDirX * 18, ship.y + py - ship.dashDirY * 18);
+        context.lineTo(ship.x + px - ship.dashDirX * 78, ship.y + py - ship.dashDirY * 78);
+        context.stroke();
+      }
+      context.restore();
+    }
     context.save();
     context.translate(ship.x, ship.y);
     context.rotate(ship.angle);
@@ -365,24 +438,53 @@ export function createRenderer(canvas) {
     context.restore();
   }
 
+  /** Shots are drawn as streaks, not dots: a short bright line trailing behind
+   *  each round, so a busy frame reads as motion. Enemy rounds keep a fat head —
+   *  they are the ones to dodge, and they must never blur into the scenery. */
   function drawBullets(state) {
+    context.lineCap = 'round';
     glow(PALETTE.bullet, 10);
-    context.fillStyle = PALETTE.bullet;
+    context.strokeStyle = PALETTE.bullet;
+    context.lineWidth = 5;
     for (const bullet of state.bullets) {
       if (!bullet.active) continue;
       context.beginPath();
-      context.arc(bullet.x, bullet.y, SHIP.bulletRadius, 0, Math.PI * 2);
-      context.fill();
+      context.moveTo(bullet.x - bullet.vx * 0.024, bullet.y - bullet.vy * 0.024);
+      context.lineTo(bullet.x, bullet.y);
+      context.stroke();
     }
     glow(PALETTE.enemyBullet, 10);
+    context.strokeStyle = PALETTE.enemyBullet;
     context.fillStyle = PALETTE.enemyBullet;
+    context.lineWidth = 3;
     for (const shot of state.enemyBullets) {
       if (!shot.active) continue;
       context.beginPath();
-      context.arc(shot.x, shot.y, 6, 0, Math.PI * 2);
+      context.moveTo(shot.x - shot.vx * 0.02, shot.y - shot.vy * 0.02);
+      context.lineTo(shot.x, shot.y);
+      context.stroke();
+      context.beginPath();
+      context.arc(shot.x, shot.y, 5, 0, Math.PI * 2);
       context.fill();
     }
     glow(PALETTE.bullet, 0);
+  }
+
+  /** Shockwave rings: a bright circle swelling and thinning as it fades. */
+  function drawRings(state) {
+    for (const ring of state.rings) {
+      if (!ring.active) continue;
+      const fraction = Math.max(0, ring.life / ring.maxLife);
+      context.save();
+      context.globalAlpha = fraction * 0.75;
+      context.strokeStyle = ring.color;
+      context.lineWidth = 0.5 + ring.width * fraction;
+      glow(ring.color, 10);
+      context.beginPath();
+      context.arc(ring.x, ring.y, ring.radius, 0, Math.PI * 2);
+      context.stroke();
+      context.restore();
+    }
   }
 
   function drawParticles(state) {
@@ -419,6 +521,7 @@ export function createRenderer(canvas) {
     drawBullets(state);
     drawShip(state);
     drawParticles(state);
+    drawRings(state);
     drawDamageVignette(state);
   }
 
@@ -497,6 +600,27 @@ export function createRenderer(canvas) {
       text(`${timer[0]} ${Math.ceil(timer[1])}s`, 24, y, 18, timer[2], 'left');
       slot += 1;
     }
+    // The dash drive, under the power-up timers: a short bar that refills, and
+    // a bright DASH when it is ready — the key is only useful if its state shows.
+    {
+      const y = FIELD.height - 24 - slot * 28;
+      const ready = state.ship.dashCooldown <= 0;
+      const fraction = ready ? 1 : 1 - state.ship.dashCooldown / DASH.cooldown;
+      text('DASH', 24, y - 6, 18, ready ? PALETTE.dash : PALETTE.muted, 'left');
+      context.fillStyle = '#2a3040';
+      context.fillRect(86, y, 64, 7);
+      context.fillStyle = ready ? PALETTE.dash : PALETTE.muted;
+      context.fillRect(86, y, 64 * fraction, 7);
+    }
+    // A meteor shower on its way gets its own warning under the score, distinct
+    // from the wave banners: the rocks fall from the top, so look up.
+    if (state.showerWarn > 0 || state.showerSpawn > 0) {
+      const blink = Math.floor(state.elapsed * 4) % 2 === 0;
+      text(
+        state.showerWarn > 0 ? '— METEOR SHOWER INCOMING —' : '— METEOR SHOWER —',
+        FIELD.width / 2, 118, 26, blink ? PALETTE.danger : PALETTE.charger, 'center',
+      );
+    }
     // Wave banners.
     if (state.wavePhase === 'intro') {
       if (state.wave % BOSS.every === 0) {
@@ -565,7 +689,8 @@ export function createRenderer(canvas) {
     'Chain cargo pods into a combo up to x8 — kills keep it alive.',
     'Near misses pay a graze bonus. Thread the rocks, do not hug the walls.',
     'Hunters, weavers and chargers hunt you; every 5th wave, the Dreadnought.',
-    'Power-ups: S shield · R rapid · M magnet · T twin cannon · + extra ship.',
+    'Long waves bring meteor showers. Power-ups: S shield · R rapid · M magnet ·',
+    'T twin cannon · + extra ship. Dash on Shift: untouchable, straight through.',
     'Move: WASD or arrows · Aim: mouse · Fire: click or Space · Pause: P · Mute: M',
     '',
   ];
@@ -582,7 +707,7 @@ export function createRenderer(canvas) {
     context.setTransform(view.scale, 0, 0, view.scale, view.x + shakeX * view.scale, view.y + shakeY * view.scale);
     drawField(state);
     if (screen === SCREEN_TITLE) {
-      TITLE_LINES[6] = bestLabel(best);
+      TITLE_LINES[TITLE_LINES.length - 1] = bestLabel(best);
       drawPanel('STARLIGHT SALVAGE', TITLE_LINES, null, { ...buttonRect(TITLE_LINES.length), label: BUTTONS.start.label });
       context.textBaseline = 'alphabetic';
       text('or press Space to launch', FIELD.width / 2, 656, 20, PALETTE.muted, 'center');

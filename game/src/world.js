@@ -1,12 +1,14 @@
 // The game's rules and state, with no drawing and no browser in it: the salvage ship,
 // its bullets, drifting cargo pods, splitting asteroids, three kinds of hunter drone,
 // the Dreadnought that owns every fifth wave, power-ups, particles, waves, the combo
-// multiplier and the score. step() advances one fixed step and returns what happened
-// as bit flags, so the caller can react (sound, shake, screens) without the world
-// knowing about them. Nothing here allocates after createWorld returns.
+// multiplier and the score. The ship can dash — a short, untouchable burst of thrust —
+// and long waves are interrupted by meteor showers, small rocks raining from the top
+// of the field. step() advances one fixed step and returns what happened as bit flags,
+// so the caller can react (sound, shake, screens) without the world knowing about
+// them. Nothing here allocates after createWorld returns.
 
 import {
-  ASTEROID, BOSS, BULLET, COMBO, DRONE, FIELD, LIVES, LIVES_MAX, POD, POOL, POWERUP, SHIP, WAVE,
+  ASTEROID, BOSS, BULLET, COMBO, DASH, DRONE, FIELD, LIVES, LIVES_MAX, METEOR, POD, POOL, POWERUP, SHIP, WAVE,
 } from './config.js';
 import { randomAngle, randomRange } from './random.js';
 
@@ -21,6 +23,8 @@ export const EVENT_BOSS = 128;
 export const EVENT_BOSS_DOWN = 256;
 export const EVENT_GRAZE = 512;
 export const EVENT_LIFE = 1024;
+export const EVENT_DASH = 2048;
+export const EVENT_SHOWER = 4096;
 
 /** The burst colour each power-up kind leaves behind, matching render.js's palette. */
 const POWERUP_COLORS = {
@@ -51,7 +55,12 @@ export function createWorld(random) {
   const ship = {
     x: FIELD.width / 2, y: FIELD.height / 2, vx: 0, vy: 0, angle: -Math.PI / 2,
     invulnerable: 0, shield: 0, rapid: 0, magnet: 0, twin: 0, fireTimer: 0,
+    // The dash: time left in the burst, time until the next one, the locked-in
+    // burst direction, and the untouchable breath that follows the burst.
+    dashTime: 0, dashCooldown: 0, dashDirX: 0, dashDirY: -1, grace: 0,
   };
+  /** Whether the dash trigger was held last step: the dash fires on the press edge. */
+  let dashHeld = false;
   const bullets = makePool(POOL.bullets, () => ({ active: false, x: 0, y: 0, vx: 0, vy: 0, life: 0 }));
   const enemyBullets = makePool(POOL.enemyBullets, () => ({
     active: false, x: 0, y: 0, vx: 0, vy: 0, life: 0, grazed: false,
@@ -70,6 +79,12 @@ export function createWorld(random) {
   const particles = makePool(POOL.particles, () => ({
     active: false, x: 0, y: 0, vx: 0, vy: 0, life: 0, maxLife: 1, size: 2, color: '#ffffff',
   }));
+  /** Shockwave rings: an expanding circle that lives for a fraction of a second,
+   *  thrown out by the deaths that matter — big rocks, drones, the Dreadnought,
+   *  and the ship itself when it is hurt. Pure theatre; nothing collides with them. */
+  const rings = makePool(POOL.rings, () => ({
+    active: false, x: 0, y: 0, radius: 0, speed: 0, life: 0, maxLife: 1, width: 3, color: '#ffffff',
+  }));
   /** The Dreadnought: one capital ship, not a pool — there is never more than one. */
   const boss = {
     active: false, x: 0, y: 0, vx: 0, hp: 0, maxHp: 1, phase: 'enter',
@@ -77,10 +92,13 @@ export function createWorld(random) {
   };
 
   const state = {
-    ship, bullets, enemyBullets, pods, asteroids, drones, powerups, particles, boss,
+    ship, bullets, enemyBullets, pods, asteroids, drones, powerups, particles, rings, boss,
     score: 0, combo: 1, comboTimer: 0, lives: LIVES, wave: 1,
     wavePhase: 'intro', waveTimer: WAVE.introSeconds, elapsed: 0,
     podTimer: POD.spawnInterval, shake: 0, kills: 0, grazes: 0, flashRed: 0,
+    // Meteor showers: time until the next one can arrive, the warning still to
+    // run, the stream still to fall, and the drop timer inside the stream.
+    showerTimer: METEOR.firstAt, showerWarn: 0, showerSpawn: 0, showerDrop: 0,
   };
 
   function reset() {
@@ -95,7 +113,13 @@ export function createWorld(random) {
     ship.magnet = 0;
     ship.twin = 0;
     ship.fireTimer = 0;
-    for (const list of [bullets, enemyBullets, pods, asteroids, drones, powerups, particles]) {
+    ship.dashTime = 0;
+    ship.dashCooldown = 0;
+    ship.dashDirX = 0;
+    ship.dashDirY = -1;
+    ship.grace = 0;
+    dashHeld = false;
+    for (const list of [bullets, enemyBullets, pods, asteroids, drones, powerups, particles, rings]) {
       for (const item of list) item.active = false;
     }
     boss.active = false;
@@ -112,6 +136,10 @@ export function createWorld(random) {
     state.kills = 0;
     state.grazes = 0;
     state.flashRed = 0;
+    state.showerTimer = METEOR.firstAt;
+    state.showerWarn = 0;
+    state.showerSpawn = 0;
+    state.showerDrop = 0;
     startWave(1);
   }
 
@@ -140,6 +168,21 @@ export function createWorld(random) {
       particle.color = color;
       made += 1;
     }
+  }
+
+  /** Throw a shockwave ring: it starts small and grows to `reach` as it fades. */
+  function spawnRing(x, y, color, reach, width, seconds) {
+    const ring = free(rings);
+    if (ring === null) return;
+    ring.active = true;
+    ring.x = x;
+    ring.y = y;
+    ring.radius = 6;
+    ring.speed = reach / seconds;
+    ring.maxLife = seconds;
+    ring.life = seconds;
+    ring.width = width;
+    ring.color = color;
   }
 
   /** A point on a random field edge, at least 220 away from the ship. */
@@ -173,6 +216,26 @@ export function createWorld(random) {
     rock.y = y;
     rock.vx = Math.cos(angle) * speed * randomRange(random, 0.6, 1.3);
     rock.vy = Math.sin(angle) * speed * randomRange(random, 0.6, 1.3);
+    rock.angle = randomAngle(random);
+    rock.spin = randomRange(random, -ASTEROID.spin, ASTEROID.spin);
+    rock.flash = 0;
+    rock.grazed = false;
+  }
+
+  /** One shower rock: a small asteroid dropped over the top edge, falling fast
+   *  with a sideways drift. It is an ordinary small rock in every other way. */
+  function spawnMeteor() {
+    const rock = free(asteroids);
+    if (rock === null) return;
+    const spec = ASTEROID.small;
+    rock.active = true;
+    rock.size = 'small';
+    rock.radius = spec.radius;
+    rock.hp = spec.hp;
+    rock.x = random() * FIELD.width;
+    rock.y = -30;
+    rock.vx = randomRange(random, -METEOR.fallSpread, METEOR.fallSpread);
+    rock.vy = METEOR.fallSpeed * randomRange(random, 0.8, 1.25);
     rock.angle = randomAngle(random);
     rock.spin = randomRange(random, -ASTEROID.spin, ASTEROID.spin);
     rock.flash = 0;
@@ -303,6 +366,7 @@ export function createWorld(random) {
     feedCombo();
     burst(rock.x, rock.y, '#b8a6c9', rock.size === 'big' ? 22 : 12, 240, 3);
     burst(rock.x, rock.y, '#ff9f1c', 8, 160, 2);
+    if (rock.size === 'big') spawnRing(rock.x, rock.y, '#b8a6c9', 95, 3, 0.45);
     if (rock.size === 'big') {
       spawnAsteroid('medium', rock.x, rock.y);
       spawnAsteroid('medium', rock.x, rock.y);
@@ -321,6 +385,7 @@ export function createWorld(random) {
     feedCombo();
     burst(drone.x, drone.y, '#ff3df0', 24, 280, 3);
     burst(drone.x, drone.y, '#ffd7fb', 10, 180, 2);
+    spawnRing(drone.x, drone.y, '#ff3df0', 72, 3, 0.4);
     maybeDrop(drone.x, drone.y);
     return events | EVENT_EXPLODE;
   }
@@ -334,15 +399,18 @@ export function createWorld(random) {
     burst(boss.x, boss.y, '#ff3860', 42, 340, 4);
     burst(boss.x, boss.y, '#ffe3ea', 22, 240, 3);
     burst(boss.x, boss.y, '#ff9f1c', 18, 200, 3);
+    spawnRing(boss.x, boss.y, '#ff3860', 185, 5, 0.7);
+    spawnRing(boss.x, boss.y, '#ffe3ea', 120, 3, 0.55);
     // A capital ship always leaves something worth salvaging: two power-ups.
     spawnPowerup(boss.x - 30, boss.y);
     spawnPowerup(boss.x + 30, boss.y);
     return events | EVENT_EXPLODE | EVENT_BOSS_DOWN;
   }
 
-  /** The ship takes a hit: shield eats it, otherwise a life is lost. Returns new events. */
+  /** The ship takes a hit: shield eats it, otherwise a life is lost. Returns new events.
+   *  Mid-dash — and in the breath of grace after one — nothing can touch the ship. */
   function damageShip(events) {
-    if (ship.invulnerable > 0) return events;
+    if (ship.invulnerable > 0 || ship.dashTime > 0 || ship.grace > 0) return events;
     if (ship.shield > 0) {
       ship.invulnerable = 1.0;
       burst(ship.x, ship.y, '#59ff8a', 18, 260, 3);
@@ -356,6 +424,7 @@ export function createWorld(random) {
     state.flashRed = 0.3;
     burst(ship.x, ship.y, '#35f0ff', 30, 320, 3);
     burst(ship.x, ship.y, '#ff4d5e', 16, 220, 3);
+    spawnRing(ship.x, ship.y, '#ff4d5e', 85, 4, 0.5);
     events |= EVENT_HIT;
     if (state.lives <= 0) events |= EVENT_OVER;
     return events;
@@ -394,10 +463,10 @@ export function createWorld(random) {
   }
 
   /**
-   * One fixed step. `control` is { mx, my, fire, ax, ay }: the steering vector,
-   * whether the trigger is held, and the aim point in field coordinates. With
-   * `harmless` set (the title screen's backdrop) things drift but nothing touches
-   * the ship and nothing scores.
+   * One fixed step. `control` is { mx, my, fire, dash, ax, ay }: the steering
+   * vector, whether the trigger is held, whether the dash key is held, and the
+   * aim point in field coordinates. With `harmless` set (the title screen's
+   * backdrop) things drift but nothing touches the ship and nothing scores.
    */
   function step(dt, control, harmless) {
     let events = 0;
@@ -423,17 +492,53 @@ export function createWorld(random) {
     }
 
     if (!harmless) {
-      // Steering: accelerate toward the input, drag when idle, clamp to top speed.
-      const length = Math.hypot(control.mx, control.my) || 1;
-      ship.vx += (control.mx / length) * SHIP.accel * dt * (control.mx !== 0 || control.my !== 0 ? 1 : 0);
-      ship.vy += (control.my / length) * SHIP.accel * dt * (control.mx !== 0 || control.my !== 0 ? 1 : 0);
-      const damp = Math.exp(-SHIP.drag * dt);
-      if (control.mx === 0) ship.vx *= damp;
-      if (control.my === 0) ship.vy *= damp;
-      const speed = Math.hypot(ship.vx, ship.vy);
-      if (speed > SHIP.maxSpeed) {
-        ship.vx = (ship.vx / speed) * SHIP.maxSpeed;
-        ship.vy = (ship.vy / speed) * SHIP.maxSpeed;
+      // The dash: timers first, then a fresh press starts the burst. The burst
+      // runs along the steering direction, or toward the aim when standing still.
+      if (ship.dashCooldown > 0) ship.dashCooldown = Math.max(0, ship.dashCooldown - dt);
+      if (ship.grace > 0) ship.grace = Math.max(0, ship.grace - dt);
+      const dashPressed = control.dash === true;
+      if (dashPressed && !dashHeld && ship.dashCooldown <= 0 && ship.dashTime <= 0) {
+        let dirX = control.mx;
+        let dirY = control.my;
+        if (dirX === 0 && dirY === 0) {
+          dirX = control.ax - ship.x;
+          dirY = control.ay - ship.y;
+        }
+        const dirLength = Math.hypot(dirX, dirY);
+        if (dirLength > 0.001) {
+          ship.dashDirX = dirX / dirLength;
+          ship.dashDirY = dirY / dirLength;
+          ship.dashTime = DASH.seconds;
+          ship.dashCooldown = DASH.cooldown;
+          events |= EVENT_DASH;
+        }
+      }
+      dashHeld = dashPressed;
+
+      if (ship.dashTime > 0) {
+        // Mid-burst: the dash is the velocity, nothing steers, and sparks pour
+        // off the hull. When the burst burns out it leaves a breath of grace.
+        ship.dashTime -= dt;
+        ship.vx = ship.dashDirX * DASH.speed;
+        ship.vy = ship.dashDirY * DASH.speed;
+        burst(ship.x, ship.y, '#aef4ff', 2, 40, 3);
+        if (ship.dashTime <= 0) {
+          ship.dashTime = 0;
+          ship.grace = DASH.grace;
+        }
+      } else {
+        // Steering: accelerate toward the input, drag when idle, clamp to top speed.
+        const length = Math.hypot(control.mx, control.my) || 1;
+        ship.vx += (control.mx / length) * SHIP.accel * dt * (control.mx !== 0 || control.my !== 0 ? 1 : 0);
+        ship.vy += (control.my / length) * SHIP.accel * dt * (control.mx !== 0 || control.my !== 0 ? 1 : 0);
+        const damp = Math.exp(-SHIP.drag * dt);
+        if (control.mx === 0) ship.vx *= damp;
+        if (control.my === 0) ship.vy *= damp;
+        const speed = Math.hypot(ship.vx, ship.vy);
+        if (speed > SHIP.maxSpeed) {
+          ship.vx = (ship.vx / speed) * SHIP.maxSpeed;
+          ship.vy = (ship.vy / speed) * SHIP.maxSpeed;
+        }
       }
       ship.x = Math.min(FIELD.width - SHIP.radius, Math.max(SHIP.radius, ship.x + ship.vx * dt));
       ship.y = Math.min(FIELD.height - SHIP.radius, Math.max(SHIP.radius, ship.y + ship.vy * dt));
@@ -448,6 +553,7 @@ export function createWorld(random) {
       if (ship.twin > 0) ship.twin = Math.max(0, ship.twin - dt);
 
       // Thruster sparkle while moving.
+      const speed = Math.hypot(ship.vx, ship.vy);
       if (speed > 60 && random() < 0.5) {
         const back = ship.angle + Math.PI;
         burst(
@@ -487,6 +593,32 @@ export function createWorld(random) {
       } else if (state.wavePhase === 'clear') {
         state.waveTimer -= dt;
         if (state.waveTimer <= 0) startWave(state.wave + 1);
+      }
+
+      // Meteor showers: while a wave runs, a countdown ticks down; the warning
+      // sounds, then small rocks rain from the top of the field for a while.
+      if (state.wavePhase === 'active') {
+        if (state.showerSpawn > 0) {
+          state.showerSpawn -= dt;
+          state.showerDrop -= dt;
+          if (state.showerDrop <= 0) {
+            spawnMeteor();
+            state.showerDrop = METEOR.spawnInterval;
+          }
+        } else if (state.showerWarn > 0) {
+          state.showerWarn -= dt;
+          if (state.showerWarn <= 0) {
+            state.showerSpawn = METEOR.spawnSeconds;
+            state.showerDrop = 0;
+          }
+        } else {
+          state.showerTimer -= dt;
+          if (state.showerTimer <= 0) {
+            state.showerWarn = METEOR.warnSeconds;
+            state.showerTimer = randomRange(random, METEOR.gapMin, METEOR.gapMax);
+            events |= EVENT_SHOWER;
+          }
+        }
       }
     } else {
       // Title backdrop: the ship hovers in the middle, gently bobbing.
@@ -538,7 +670,7 @@ export function createWorld(random) {
         events = destroyAsteroid(rock, events);
         events = damageShip(events);
         if (events & EVENT_OVER) return events;
-      } else if (!harmless && !rock.grazed && ship.invulnerable <= 0
+      } else if (!harmless && !rock.grazed && ship.invulnerable <= 0 && ship.dashTime <= 0 && ship.grace <= 0
         && distance(rock.x, rock.y, ship.x, ship.y) < rock.radius + SHIP.radius + COMBO.grazeRange) {
         rock.grazed = true;
         events = graze(events);
@@ -767,7 +899,7 @@ export function createWorld(random) {
         shot.active = false;
         events = damageShip(events);
         if (events & EVENT_OVER) return events;
-      } else if (!harmless && !shot.grazed && ship.invulnerable <= 0
+      } else if (!harmless && !shot.grazed && ship.invulnerable <= 0 && ship.dashTime <= 0 && ship.grace <= 0
         && distance(shot.x, shot.y, ship.x, ship.y) < DRONE.bulletRadius + SHIP.radius + COMBO.grazeRange) {
         shot.grazed = true;
         events = graze(events);
@@ -783,6 +915,14 @@ export function createWorld(random) {
       particle.y += particle.vy * dt;
       particle.vx *= Math.exp(-2.2 * dt);
       particle.vy *= Math.exp(-2.2 * dt);
+    }
+
+    // Rings: grow at a steady pace, fade, die.
+    for (const ring of rings) {
+      if (!ring.active) continue;
+      ring.life -= dt;
+      if (ring.life <= 0) { ring.active = false; continue; }
+      ring.radius += ring.speed * dt;
     }
 
     return events;

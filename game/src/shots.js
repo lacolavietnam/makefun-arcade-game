@@ -10,7 +10,9 @@ import { EVENT_OVER } from './world.js';
 import { SCREEN_OVER, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
 
 const START_SECONDS = 5;
-const PLAY_SECONDS = 20;
+/** The play scene is staged for this long: long enough for a combo, a power-up
+ *  and a busy field, short enough that the pilot has not thinned the wave out. */
+const PLAY_SECONDS = 14;
 /** The boss fight is staged for this long: long enough for the Dreadnought to be
  *  parked, firing and visibly hurt, short enough that the pilot is still flying. */
 const ACTION_SECONDS = 14;
@@ -81,8 +83,10 @@ function timeToHit(state, dx, dy, horizon) {
   return Infinity;
 }
 
-/** Steer toward the nearest pod, or the centre; dodge any asteroid in the way. */
-function autopilot(state, horizon) {
+/** Steer toward the nearest pod, or the centre; dodge any asteroid in the way.
+ *  `bold` pilots dash across open space toward distant pods; the boss-fight
+ *  pilot does not — in the Dreadnought's bullet patterns that dash is a coffin. */
+function autopilot(state, horizon, bold = true) {
   const ship = state.ship;
   const pod = nearestPod(state);
   const targetX = pod === null ? FIELD.width / 2 : pod.x;
@@ -108,9 +112,25 @@ function autopilot(state, horizon) {
   }
   const hazard = nearestHazard(state);
   const aim = hazard === null ? { x: ship.x, y: ship.y - 100 } : { x: hazard.x, y: hazard.y };
+  // The pilot dashes the way a player does: out of trouble when its course is
+  // about to meet a hazard up close, or across open space toward a distant pod.
+  let dash = false;
+  if (state.ship.dashCooldown <= 0 && hazard !== null && hazard.dist < 170
+    && timeToHit(state, dx, dy, horizon) !== Infinity) {
+    const awayX = ship.x - hazard.x;
+    const awayY = ship.y - hazard.y;
+    const awayLength = Math.hypot(awayX, awayY) || 1;
+    dx = awayX / awayLength;
+    dy = awayY / awayLength;
+    dash = true;
+  } else if (bold && state.ship.dashCooldown <= 0 && pod !== null && dist > 520
+    && (hazard === null || hazard.dist > 320)) {
+    dash = true;
+  }
   return {
     mx: dx, my: dy,
     fire: hazard !== null && hazard.dist < 560,
+    dash,
     ax: aim.x, ay: aim.y,
   };
 }
@@ -122,6 +142,7 @@ function carelessPilot(state) {
   return {
     mx: Math.cos(state.elapsed * 0.35), my: Math.sin(state.elapsed * 0.35),
     fire: false,
+    dash: false,
     ax: state.ship.x, ay: state.ship.y - 100,
   };
 }
@@ -134,7 +155,7 @@ export function stageShot(name, world) {
   world.reset();
   if (name !== 'play' && name !== 'action' && name !== 'end') {
     for (let index = 0; index < START_SECONDS / STEP; index += 1) {
-      world.step(STEP, { mx: 0, my: 0, fire: false, ax: 640, ay: 200 }, true);
+      world.step(STEP, { mx: 0, my: 0, fire: false, dash: false, ax: 640, ay: 200 }, true);
     }
     return { screen: SCREEN_TITLE, best: 0 };
   }
@@ -159,7 +180,7 @@ export function stageShot(name, world) {
     }
     const control = careless
       ? carelessPilot(world.state)
-      : autopilot(world.state, horizon);
+      : autopilot(world.state, horizon, name !== 'action');
     if (world.step(STEP, control, false) & EVENT_OVER) break;
   }
   const over = world.state.lives === 0;

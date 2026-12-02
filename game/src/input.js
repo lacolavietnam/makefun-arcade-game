@@ -14,6 +14,7 @@ const RIGHT = new Set(['ArrowRight', 'KeyD']);
 const CONFIRM = new Set(['Space', 'Enter']);
 const PAUSE = new Set(['KeyP', 'Escape']);
 const MUTE = new Set(['KeyM']);
+const DASH_KEYS = new Set(['ShiftLeft', 'ShiftRight']);
 
 export function createInput(canvas) {
   const keys = new Set();
@@ -24,7 +25,7 @@ export function createInput(canvas) {
   let clicked = null;
 
   window.addEventListener('keydown', (event) => {
-    if (UP.has(event.code) || DOWN.has(event.code) || LEFT.has(event.code) || RIGHT.has(event.code)) {
+    if (UP.has(event.code) || DOWN.has(event.code) || LEFT.has(event.code) || RIGHT.has(event.code) || DASH_KEYS.has(event.code)) {
       keys.add(event.code);
     } else if (CONFIRM.has(event.code)) {
       if (!event.repeat) actions |= ACTION_CONFIRM;
@@ -75,6 +76,11 @@ export function createInput(canvas) {
     /** True while Space is held or the mouse button is held. */
     firing() {
       return keys.has('Space') || mouseDown;
+    },
+    /** True while either Shift key is held: the dash trigger. The world watches
+     *  for the press edge, so holding Shift does not re-dash on its own. */
+    dash() {
+      return keys.has('ShiftLeft') || keys.has('ShiftRight');
     },
     /** The mouse position in canvas (CSS) pixels. */
     mouse() {

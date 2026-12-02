@@ -144,6 +144,16 @@ export function createAudio() {
     graze() {
       blip('sine', 1560, 1560, 0.05, 0.1);
     },
+    /** The dash: a rush of air and a rising sweep, over in a blink like the dash. */
+    dash() {
+      noise(0.16, 0.22, 2600);
+      blip('sine', 280, 940, 0.15, 0.16);
+    },
+    /** A meteor shower announced: two falling tones, rocks on the way down. */
+    shower() {
+      blip('square', 740, 587, 0.14, 0.12);
+      blip('square', 587, 440, 0.18, 0.12, 0.13);
+    },
     explode(big) {
       noise(big ? 0.5 : 0.28, big ? 0.5 : 0.32, big ? 900 : 1400);
       blip('sawtooth', big ? 160 : 220, 40, big ? 0.45 : 0.25, 0.3);
