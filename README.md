@@ -10,6 +10,8 @@
 
 **Version five** gives the run a climax and the combo a face. At wave 10 the Dreadnought comes back as the **Dreadnought Prime**: violet armour over a thicker hull, a second counter-rotating ring worn from the moment it arrives, radial bursts that are denser and faster in both phases, and an unleashing whose brood mixes splitters in with the weavers — every one of them two minis waiting to happen. It pays a rematch price for the kill. Splitters and chargers now sometimes drop a **bubble**: a clear ice-blue ring that wraps the ship and eats exactly one hit, announced in the HUD until the moment it pops. And the combo wears **letter ranks** as it climbs — C at x2, B at x4, A at x6, and S at the x8 cap, heralded by a centre banner — so aggressive play has a visible ladder to chase, not just a number.
 
+**Version six** makes the score impossible to miss. Every kill now throws a **score pop**: the points it paid float up off the wreck in the colour of what died — gold for rock, magenta for a hunter, and one great gold number for the Dreadnought itself — so a busy frame reads as profit being made, not just explosions happening. It is a polish pass with no new rules to learn: the same five drone kinds, the same Dreadnought and Prime, the same dash, bomb and bubble — presented so the fight, and what the fight is worth, can be read at a glance.
+
 ## Run it
 
 ```sh

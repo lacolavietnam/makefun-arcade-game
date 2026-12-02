@@ -12,6 +12,13 @@
 // The v5 cover is prime: the wave-10 rematch, the violet Dreadnought Prime worn
 // down to its own unleashing — splitters riding out with the weavers — caught
 // mid-burst; and late's pilot flies the dense ninth wave with a bubble up.
+// The v6 staging fixes the two frames that read weakest: prime's honest pilot
+// ended the v5 cover parked at the bottom edge, small against the boss's
+// health bar, so after the unleashing it now flies the ship up into the
+// mid-field and hands it a bubble for the frame; and late's action all
+// clustered around the ship at the top, so its pilot now tours the lower
+// field on the way to its final anchor, dragging the stalking drones down
+// with it so the whole frame is in play.
 // Staged pilots are topped back up to a full set of ships when hit — a screenshot
 // of a game-over panel over the moment it was staged for would be a poor trade.
 import { BOMB, FIELD, LIVES, SHIP, STEP } from './config.js';
@@ -144,6 +151,39 @@ function autopilot(state, horizon, bold = true) {
   };
 }
 
+/** Steer straight for a point on the field, dodging rocks the way the autopilot
+ *  does and shooting at whatever hazard is nearest: the staging pilot for the
+ *  composed frames, where where the ship ends up is the picture. */
+function seekPilot(state, tx, ty) {
+  const ship = state.ship;
+  let dx = tx - ship.x;
+  let dy = ty - ship.y;
+  const dist = Math.hypot(dx, dy) || 1;
+  dx /= dist;
+  dy /= dist;
+  if (timeToHit(state, dx, dy, HORIZON_ACTION) !== Infinity) {
+    const options = [
+      { x: -dy, y: dx }, { x: dy, y: -dx }, { x: -dx, y: -dy }, { x: 0, y: -1 }, { x: 0, y: 1 },
+    ];
+    let best = { x: dx, y: dy };
+    let bestTime = 0;
+    for (const option of options) {
+      const time = timeToHit(state, option.x, option.y, HORIZON_ACTION);
+      if (time > bestTime) { bestTime = time; best = option; }
+    }
+    dx = best.x;
+    dy = best.y;
+  }
+  const hazard = nearestHazard(state);
+  const aim = hazard === null ? { x: tx, y: ty } : { x: hazard.x, y: hazard.y };
+  return {
+    mx: dx, my: dy,
+    fire: hazard !== null && hazard.dist < 560,
+    dash: false,
+    ax: aim.x, ay: aim.y,
+  };
+}
+
 /** A careless pilot: it wanders in a slow circle, never fires, and is soon caught
  *  out. (A straight-line drift parks it in a corner, where a thinned-out field may
  *  never reach it; the circle takes it through the traffic instead.) */
@@ -206,6 +246,26 @@ function stagePrime(world) {
     if (unleashedAt >= 0 && t - unleashedAt > 1.15) break;
     if (!state.boss.active && unleashedAt < 0) break;
   }
+  // Compose the cover: the honest boss pilot fights low, and the v5 frame
+  // caught it small against the boss's health bar at the bottom edge. Fly it
+  // up into the mid-field instead — under the Prime and its brood, in the
+  // thick of the radial fire — and hand it a bubble for the frame, the way
+  // the late scene's staging does: the ring is what makes the ship read at
+  // contact-sheet size. The fight is still on it as it climbs; the frame is
+  // cleaned of any hit it took on the way up.
+  if (state.boss.active) {
+    const anchorX = 600;
+    const anchorY = 470;
+    for (let index = 0; index < 3.0 / STEP; index += 1) {
+      if (Math.hypot(state.ship.x - anchorX, state.ship.y - anchorY) < 46) break;
+      world.step(STEP, seekPilot(state, anchorX, anchorY), false);
+      if (state.lives < LIVES) state.lives = LIVES;
+      if (!state.boss.active) break;
+    }
+    state.ship.bubble = true;
+    state.ship.invulnerable = 0;
+    state.flashRed = 0;
+  }
   return { screen: SCREEN_PLAY, best: state.score };
 }
 
@@ -223,7 +283,7 @@ function stageShower(world) {
     if (dashAt < 0 && state.showerSpawn > 0 && state.ship.dashTime <= 0 && state.ship.dashCooldown <= 0) {
       let falling = 0;
       for (const rock of state.asteroids) if (rock.active && rock.vy > 200) falling += 1;
-      if (falling >= 4) control = { ...control, mx: 1, my: 0.25, dash: true };
+      if (falling >= 5) control = { ...control, mx: 1, my: 0.25, dash: true };
     }
     world.step(STEP, control, false);
     if (state.lives < LIVES) state.lives = LIVES;
@@ -280,7 +340,26 @@ function stageLate(world) {
     world.step(STEP, autopilot(state, HORIZON_PLAY, true), false);
     if (state.lives < LIVES) state.lives = LIVES;
   }
+  // Spread the frame: the honest pilot fights where the pods are, and in the
+  // v5 frame that left the whole fight clustered at the top with a sparse
+  // lower field. Tour the ship down through the lower field and back to a
+  // mid-field anchor — the hunters, weavers and chargers stalk the ship, so
+  // the pack follows it down, and the frame ends with action at every depth.
+  // The tour stops the moment the wave does: a cleared field would open the
+  // Prime's wave over the scene, and that is a different picture.
+  const tour = [[430, 520], [850, 545], [640, 435]];
+  for (const [tx, ty] of tour) {
+    for (let index = 0; index < 1.5 / STEP; index += 1) {
+      if (state.wavePhase !== 'active' || state.boss.active) break;
+      if (Math.hypot(state.ship.x - tx, state.ship.y - ty) < 52) break;
+      world.step(STEP, seekPilot(state, tx, ty), false);
+      if (state.lives < LIVES) state.lives = LIVES;
+    }
+    if (state.wavePhase !== 'active' || state.boss.active) break;
+  }
   if (!state.ship.bubble) state.ship.bubble = true;
+  state.ship.invulnerable = 0;
+  state.flashRed = 0;
   return { screen: SCREEN_PLAY, best: state.score };
 }
 

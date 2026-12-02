@@ -2,7 +2,8 @@
 // playfield is scaled to fit the window and centred, the margin filled with the backdrop
 // colour. Neon vector shapes with glow, a parallax starfield that answers the ship's
 // movement under drifting nebulae and a rim-lit planet, thruster flames and dash streaks
-// on the ship, shockwave rings from the big deaths, a bomb flash that whites the field
+// on the ship, shockwave rings from the big deaths, score pops that float a kill's
+// points up off its wreck, a bomb flash that whites the field
 // out for a breath, a HUD with score, wave, lives, combo pips and its letter rank, the
 // dash drive, the bomb rack and the bubble indicator, the Dreadnought's health bar
 // while it is on the field — violet, and named PRIME, on the rematch — and panels for
@@ -626,6 +627,22 @@ export function createRenderer(canvas) {
     context.globalAlpha = 1;
   }
 
+  /** Score pops: a kill's points, climbing off the wreck and fading as they
+   *  go — written in the colour of what died, sized by what it paid. They sit
+   *  above the field's clutter so the number is the last thing the eye leaves. */
+  function drawPops(state) {
+    context.textBaseline = 'top';
+    for (const pop of state.pops) {
+      if (!pop.active) continue;
+      const fraction = Math.max(0, pop.life / pop.maxLife);
+      context.save();
+      context.globalAlpha = Math.min(1, fraction * 1.8);
+      glow(pop.color, 10);
+      text(pop.text, pop.x, pop.y - pop.size / 2, pop.size, pop.color, 'center');
+      context.restore();
+    }
+  }
+
   /** A red edge-glow that fades after the ship takes a hit: the cause of the pain
    *  is on screen the frame it happens. */
   function drawDamageVignette(state) {
@@ -661,6 +678,7 @@ export function createRenderer(canvas) {
     drawBullets(state);
     drawShip(state);
     drawParticles(state);
+    drawPops(state);
     drawRings(state);
     drawDamageVignette(state);
     drawBombFlash(state);

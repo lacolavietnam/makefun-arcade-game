@@ -8,7 +8,9 @@
 // is the Prime: violet armour, a thicker hull, denser and faster bursts, and a
 // brood that mixes splitters in with the weavers. Splitters and chargers sometimes
 // drop a bubble — a ring that eats exactly one hit — and the combo wears letter
-// ranks (C, B, A, S) as it climbs. Long waves are interrupted by
+// ranks (C, B, A, S) as it climbs. Every kill also throws a score pop: the
+// points it paid, floating up off the wreck and fading, so the score is seen
+// where it was earned. Long waves are interrupted by
 // meteor showers, small rocks raining from the top of the field, and the deaths that
 // matter freeze the world for a breath (hit-stop). step() advances one fixed step
 // and returns what happened as bit flags, so the caller can react (sound, shake,
@@ -16,7 +18,7 @@
 // createWorld returns.
 
 import {
-  ASTEROID, BOMB, BOSS, BUBBLE, BULLET, COMBO, DASH, DRONE, FIELD, HITSTOP, LIVES, LIVES_MAX, METEOR, POD, POOL, POWERUP, RANK, SHIP, WAVE,
+  ASTEROID, BOMB, BOSS, BUBBLE, BULLET, COMBO, DASH, DRONE, FIELD, HITSTOP, LIVES, LIVES_MAX, METEOR, POD, POOL, POP, POWERUP, RANK, SHIP, WAVE,
 } from './config.js';
 import { randomAngle, randomRange } from './random.js';
 
@@ -113,6 +115,12 @@ export function createWorld(random) {
   const rings = makePool(POOL.rings, () => ({
     active: false, x: 0, y: 0, radius: 0, speed: 0, life: 0, maxLife: 1, width: 3, color: '#ffffff',
   }));
+  /** Score pops: a kill's points as floating text, climbing off the wreck and
+   *  fading. `size` is the font size the renderer uses — a capital ship's pop
+   *  is written larger than a rock's. Pure theatre; nothing collides with them. */
+  const pops = makePool(POOL.pops, () => ({
+    active: false, x: 0, y: 0, life: 0, maxLife: 1, text: '', color: '#ffffff', size: 20,
+  }));
   /** The Dreadnought: one capital ship, not a pool — there is never more than one.
    *  `phase2` is its unleashed state; `phase2Warn` is the telegraphed pause before
    *  it begins, while the hull flashes and it holds its fire. */
@@ -125,7 +133,7 @@ export function createWorld(random) {
   };
 
   const state = {
-    ship, bullets, enemyBullets, pods, asteroids, drones, powerups, particles, rings, boss,
+    ship, bullets, enemyBullets, pods, asteroids, drones, powerups, particles, rings, pops, boss,
     score: 0, combo: 1, comboTimer: 0, lives: LIVES, wave: 1,
     // The combo's letter rank ('' below C): RANK.steps against the multiplier.
     rank: '',
@@ -159,7 +167,7 @@ export function createWorld(random) {
     ship.grace = 0;
     dashHeld = false;
     bombHeld = false;
-    for (const list of [bullets, enemyBullets, pods, asteroids, drones, powerups, particles, rings]) {
+    for (const list of [bullets, enemyBullets, pods, asteroids, drones, powerups, particles, rings, pops]) {
       for (const item of list) item.active = false;
     }
     boss.active = false;
@@ -229,6 +237,20 @@ export function createWorld(random) {
     ring.life = seconds;
     ring.width = width;
     ring.color = color;
+  }
+
+  /** Float a kill's points up off its wreck: the score, seen where it was earned. */
+  function spawnPop(x, y, points, color, size) {
+    const pop = free(pops);
+    if (pop === null) return;
+    pop.active = true;
+    pop.x = x;
+    pop.y = y;
+    pop.maxLife = POP.life;
+    pop.life = POP.life;
+    pop.text = `+${points}`;
+    pop.color = color;
+    pop.size = size;
   }
 
   /** A point on a random field edge, at least 220 away from the ship. */
@@ -480,7 +502,9 @@ export function createWorld(random) {
   function destroyAsteroid(rock, events) {
     rock.active = false;
     state.kills += 1;
-    state.score += ASTEROID[rock.size].points * state.combo;
+    const earned = ASTEROID[rock.size].points * state.combo;
+    state.score += earned;
+    spawnPop(rock.x, rock.y, earned, '#ffd23d', 19);
     feedCombo();
     burst(rock.x, rock.y, '#b8a6c9', rock.size === 'big' ? 22 : 12, 240, 3);
     burst(rock.x, rock.y, '#ff9f1c', 8, 160, 2);
@@ -503,9 +527,11 @@ export function createWorld(random) {
   function destroyDrone(drone, events) {
     drone.active = false;
     state.kills += 1;
-    state.score += DRONE[drone.kind].points * state.combo;
-    feedCombo();
+    const earned = DRONE[drone.kind].points * state.combo;
+    state.score += earned;
     const colors = DRONE_COLORS[drone.kind];
+    spawnPop(drone.x, drone.y, earned, colors[0], 21);
+    feedCombo();
     burst(drone.x, drone.y, colors[0], 24, 280, 3);
     burst(drone.x, drone.y, colors[1], 10, 180, 2);
     burst(drone.x, drone.y, '#ffffff', 6, 430, 2);
@@ -537,7 +563,9 @@ export function createWorld(random) {
     boss.active = false;
     state.kills += 1;
     // The Prime pays the rematch price; a plain Dreadnought pays the usual one.
-    state.score += (boss.prime ? BOSS.primePoints : BOSS.points) * state.combo;
+    const earned = (boss.prime ? BOSS.primePoints : BOSS.points) * state.combo;
+    state.score += earned;
+    spawnPop(boss.x, boss.y, earned, '#ffe95e', 34);
     feedCombo();
     state.shake = 16;
     state.hitStop = Math.max(state.hitStop, HITSTOP.bossDown);
@@ -1205,6 +1233,14 @@ export function createWorld(random) {
       ring.life -= dt;
       if (ring.life <= 0) { ring.active = false; continue; }
       ring.radius += ring.speed * dt;
+    }
+
+    // Score pops: climb at a steady pace, fade, die.
+    for (const pop of pops) {
+      if (!pop.active) continue;
+      pop.life -= dt;
+      if (pop.life <= 0) { pop.active = false; continue; }
+      pop.y -= POP.rise * dt;
     }
 
     return events;

@@ -270,8 +270,18 @@ export const METEOR = {
   fallSpread: 90,
 };
 
+/** Score pops: when something dies, the points it paid float up off the wreck
+ *  and fade — the score made visible where it was earned, so a busy frame
+ *  reads as profit, not just explosions. Pure theatre; nothing collides. */
+export const POP = {
+  /** Seconds a pop floats before it is gone. */
+  life: 0.9,
+  /** Pixels a second it climbs while it lasts. */
+  rise: 66,
+};
+
 /** How many particles the pools hold; allocated once, at boot. */
-export const POOL = { bullets: 128, enemyBullets: 96, pods: 10, asteroids: 40, drones: 12, powerups: 8, particles: 512, rings: 24 };
+export const POOL = { bullets: 128, enemyBullets: 96, pods: 10, asteroids: 40, drones: 12, powerups: 8, particles: 512, rings: 24, pops: 24 };
 
 export const PALETTE = {
   backdrop: '#04050d',
