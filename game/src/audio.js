@@ -7,6 +7,9 @@ const MUSIC_BPM = 116;
 const BASS_LINE = [55, 0, 55, 65.41, 55, 0, 49, 58.27, 55, 0, 55, 65.41, 82.41, 0, 73.42, 65.41];
 /** A sparse sparkle arpeggio over the bass, one note per eighth note (0 = rest). */
 const ARP_LINE = [440, 0, 523.25, 0, 659.25, 0, 523.25, 0, 440, 0, 587.33, 0, 698.46, 0, 587.33, 523.25];
+/** The arpeggio's second pass, a fourth higher: the loop alternates the two so a
+ *  long game does not hear the same sixteen steps forever. */
+const ARP_LINE_B = [587.33, 0, 698.46, 0, 880, 0, 698.46, 0, 587.33, 0, 739.99, 0, 880, 0, 739.99, 698.46];
 
 export function createAudio() {
   let context = null;
@@ -83,8 +86,9 @@ export function createAudio() {
     const eighth = 60 / MUSIC_BPM / 2;
     while (nextNoteTime < context.currentTime + 0.25) {
       const step = noteIndex % BASS_LINE.length;
+      const pass = Math.floor(noteIndex / BASS_LINE.length) % 2;
       const bass = BASS_LINE[step];
-      const arp = ARP_LINE[step];
+      const arp = (pass === 0 ? ARP_LINE : ARP_LINE_B)[step];
       if (bass > 0) {
         const osc = context.createOscillator();
         const gain = context.createGain();
@@ -136,6 +140,10 @@ export function createAudio() {
       blip('sine', base, base * 1.5, 0.12, 0.22);
       blip('sine', base * 1.5, base * 2, 0.14, 0.16, 0.06);
     },
+    /** A near miss: a tick pitched by how close the call was. */
+    graze() {
+      blip('sine', 1560, 1560, 0.05, 0.1);
+    },
     explode(big) {
       noise(big ? 0.5 : 0.28, big ? 0.5 : 0.32, big ? 900 : 1400);
       blip('sawtooth', big ? 160 : 220, 40, big ? 0.45 : 0.25, 0.3);
@@ -149,10 +157,32 @@ export function createAudio() {
       blip('sine', 554, 554, 0.1, 0.2, 0.08);
       blip('sine', 659, 880, 0.16, 0.2, 0.16);
     },
+    /** The extra life gets its own, brighter jingle. */
+    lifeUp() {
+      blip('triangle', 523, 523, 0.11, 0.22);
+      blip('triangle', 659, 659, 0.11, 0.22, 0.09);
+      blip('triangle', 784, 784, 0.11, 0.22, 0.18);
+      blip('triangle', 1046, 1318, 0.22, 0.24, 0.27);
+    },
     waveClear() {
       blip('triangle', 523, 523, 0.12, 0.22);
       blip('triangle', 659, 659, 0.12, 0.22, 0.1);
       blip('triangle', 784, 784, 0.2, 0.24, 0.2);
+    },
+    /** The Dreadnought's arrival: a two-tone alarm, three times. */
+    bossAlarm() {
+      for (let i = 0; i < 3; i += 1) {
+        blip('square', 392, 392, 0.16, 0.16, i * 0.36);
+        blip('square', 311, 311, 0.16, 0.16, i * 0.36 + 0.18);
+      }
+    },
+    /** The Dreadnought going down: the biggest noise the game makes. */
+    bossDown() {
+      noise(0.9, 0.55, 800);
+      blip('sawtooth', 130, 30, 0.8, 0.36);
+      blip('triangle', 523, 523, 0.14, 0.2, 0.55);
+      blip('triangle', 784, 784, 0.14, 0.2, 0.68);
+      blip('triangle', 1046, 1046, 0.26, 0.22, 0.81);
     },
     gameOver() {
       blip('sawtooth', 330, 330, 0.22, 0.22);

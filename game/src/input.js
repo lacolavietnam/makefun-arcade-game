@@ -1,9 +1,11 @@
 // Keyboard and pointer input. Held keys give a steering vector; the mouse aims and
-// fires; one-shot presses (start, restart, pause) are queued as bit flags and taken
-// once by the loop, so a press between two frames is never lost and never counted twice.
+// fires; one-shot presses (start, restart, pause, mute) are queued as bit flags and
+// taken once by the loop, so a press between two frames is never lost and never
+// counted twice.
 
 export const ACTION_CONFIRM = 1;
 export const ACTION_PAUSE = 2;
+export const ACTION_MUTE = 4;
 
 const UP = new Set(['ArrowUp', 'KeyW']);
 const DOWN = new Set(['ArrowDown', 'KeyS']);
@@ -11,7 +13,7 @@ const LEFT = new Set(['ArrowLeft', 'KeyA']);
 const RIGHT = new Set(['ArrowRight', 'KeyD']);
 const CONFIRM = new Set(['Space', 'Enter']);
 const PAUSE = new Set(['KeyP', 'Escape']);
-const FIRE_KEY = new Set(['Space']);
+const MUTE = new Set(['KeyM']);
 
 export function createInput(canvas) {
   const keys = new Set();
@@ -28,6 +30,8 @@ export function createInput(canvas) {
       if (!event.repeat) actions |= ACTION_CONFIRM;
     } else if (PAUSE.has(event.code)) {
       if (!event.repeat) actions |= ACTION_PAUSE;
+    } else if (MUTE.has(event.code)) {
+      if (!event.repeat) actions |= ACTION_MUTE;
     } else return;
     event.preventDefault();
   });
@@ -50,7 +54,6 @@ export function createInput(canvas) {
     trackPointer(event);
     mouseDown = true;
     clicked = { x: mouseX, y: mouseY };
-    if (!FIRE_KEY.has('Space')) return;
     event.preventDefault();
   });
   window.addEventListener('pointerup', () => {

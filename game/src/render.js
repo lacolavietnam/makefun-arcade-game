@@ -1,10 +1,11 @@
 // Drawing only: the world's state and the current screen in, pixels out. The 1280x720
 // playfield is scaled to fit the window and centred, the margin filled with the backdrop
 // colour. Neon vector shapes with glow, a parallax starfield, a HUD with score, wave,
-// lives and combo, and panels for title, pause and game over. Text that holds a number
-// is rebuilt only when the number changes, so a frame allocates nothing.
+// lives and combo pips, the Dreadnought's health bar while it is on the field, and
+// panels for title, pause and game over. Text that holds a number is rebuilt only when
+// the number changes, so a frame allocates nothing.
 
-import { BUTTONS, FIELD, FONT, LIVES, PALETTE, POD, SHIP } from './config.js';
+import { BOSS, BUTTONS, FIELD, FONT, LIVES_MAX, PALETTE, POD, SHIP } from './config.js';
 
 export const SCREEN_TITLE = 'title';
 export const SCREEN_PLAY = 'play';
@@ -129,6 +130,14 @@ export function createRenderer(canvas) {
     context.lineTo(-6, 6);
     context.closePath();
     context.fill();
+    // Twin cannon barrels glow violet at the wingtips while the power-up lasts.
+    if (ship.twin > 0) {
+      context.fillStyle = PALETTE.twin;
+      context.beginPath();
+      context.arc(16, -SHIP.twinSpread, 3.5, 0, Math.PI * 2);
+      context.arc(16, SHIP.twinSpread, 3.5, 0, Math.PI * 2);
+      context.fill();
+    }
     context.restore();
     // Shield ring while the shield power-up lasts.
     if (ship.shield > 0) {
@@ -166,14 +175,7 @@ export function createRenderer(canvas) {
     context.restore();
   }
 
-  function drawAsteroid(rock) {
-    context.save();
-    context.translate(rock.x, rock.y);
-    context.rotate(rock.angle);
-    context.strokeStyle = PALETTE.asteroidEdge;
-    context.fillStyle = '#241a33';
-    context.lineWidth = 2;
-    glow(PALETTE.asteroid, 8);
+  function rockPath(rock) {
     context.beginPath();
     const points = 9;
     for (let i = 0; i < points; i += 1) {
@@ -185,9 +187,28 @@ export function createRenderer(canvas) {
       else context.lineTo(px, py);
     }
     context.closePath();
+  }
+
+  function drawAsteroid(rock) {
+    context.save();
+    context.translate(rock.x, rock.y);
+    context.rotate(rock.angle);
+    context.strokeStyle = PALETTE.asteroidEdge;
+    context.fillStyle = '#241a33';
+    context.lineWidth = 2;
+    glow(PALETTE.asteroid, 8);
+    rockPath(rock);
     context.fill();
     context.stroke();
     glow(PALETTE.asteroid, 0);
+    // A white flash on the frame a shot lands, so hits read at a glance.
+    if (rock.flash > 0) {
+      context.globalAlpha = Math.min(1, rock.flash / 0.09) * 0.65;
+      context.fillStyle = '#ffffff';
+      rockPath(rock);
+      context.fill();
+      context.globalAlpha = 1;
+    }
     context.fillStyle = PALETTE.asteroid;
     context.beginPath();
     context.arc(-rock.radius * 0.25, -rock.radius * 0.2, rock.radius * 0.16, 0, Math.PI * 2);
@@ -196,30 +217,136 @@ export function createRenderer(canvas) {
     context.restore();
   }
 
-  function drawDrone(drone) {
+  /** Each drone kind has its own silhouette and colour, readable at a glance:
+   *  the magenta hunter dart, the green weaver crescent, the amber charger wedge. */
+  function drawDrone(drone, elapsed) {
     context.save();
     context.translate(drone.x, drone.y);
     context.rotate(drone.angle);
-    glow('#ff3df0', 16);
-    context.fillStyle = '#ff3df0';
+    let body = PALETTE.hunter;
+    let core = PALETTE.hunterCore;
+    if (drone.kind === 'weaver') { body = PALETTE.weaver; core = PALETTE.weaverCore; }
+    if (drone.kind === 'charger') { body = PALETTE.charger; core = PALETTE.chargerCore; }
+    // A charger about to dash flashes fast: the warning is the drawing, not a caption.
+    if (drone.kind === 'charger' && drone.mode === 'windup' && Math.floor(elapsed * 14) % 2 === 0) {
+      body = '#ffffff';
+    }
+    glow(body, 16);
+    context.fillStyle = body;
     context.beginPath();
-    context.moveTo(20, 0);
-    context.lineTo(-12, -14);
-    context.lineTo(-18, 0);
-    context.lineTo(-12, 14);
+    if (drone.kind === 'weaver') {
+      context.moveTo(18, 0);
+      context.quadraticCurveTo(2, -6, -14, -16);
+      context.quadraticCurveTo(-6, 0, -14, 16);
+      context.quadraticCurveTo(2, 6, 18, 0);
+    } else if (drone.kind === 'charger') {
+      context.moveTo(24, 0);
+      context.lineTo(4, -17);
+      context.lineTo(-18, -11);
+      context.lineTo(-12, 0);
+      context.lineTo(-18, 11);
+      context.lineTo(4, 17);
+    } else {
+      context.moveTo(20, 0);
+      context.lineTo(-12, -14);
+      context.lineTo(-18, 0);
+      context.lineTo(-12, 14);
+    }
     context.closePath();
     context.fill();
-    glow('#ff3df0', 0);
-    context.fillStyle = '#ffd7fb';
+    glow(body, 0);
+    if (drone.flash > 0) {
+      context.globalAlpha = Math.min(1, drone.flash / 0.09) * 0.7;
+      context.fillStyle = '#ffffff';
+      context.fill();
+      context.globalAlpha = 1;
+    }
+    context.fillStyle = core;
     context.beginPath();
     context.arc(2, 0, 6, 0, Math.PI * 2);
+    context.fill();
+    context.restore();
+    // A dashing charger leaves speed streaks behind it.
+    if (drone.kind === 'charger' && drone.mode === 'dash') {
+      context.save();
+      context.globalAlpha = 0.5;
+      context.strokeStyle = PALETTE.charger;
+      context.lineWidth = 3;
+      const backX = Math.cos(drone.angle) * -1;
+      const backY = Math.sin(drone.angle) * -1;
+      for (const side of [-10, 0, 10]) {
+        const px = -Math.sin(drone.angle) * side;
+        const py = Math.cos(drone.angle) * side;
+        context.beginPath();
+        context.moveTo(drone.x + px + backX * 20, drone.y + py + backY * 20);
+        context.lineTo(drone.x + px + backX * 52, drone.y + py + backY * 52);
+        context.stroke();
+      }
+      context.restore();
+    }
+  }
+
+  /** The Dreadnought: a wide armoured hull, a rotating segment ring, and an eye
+   *  that watches the ship. Its health bar is drawn with the HUD. */
+  function drawBoss(state) {
+    const boss = state.boss;
+    context.save();
+    context.translate(boss.x, boss.y);
+    glow(PALETTE.boss, 22);
+    // Rotating armour segments around the hull.
+    context.strokeStyle = PALETTE.boss;
+    context.lineWidth = 7;
+    const ringSpin = state.elapsed * 0.35;
+    for (let i = 0; i < 6; i += 1) {
+      const from = ringSpin + (i / 6) * Math.PI * 2;
+      context.beginPath();
+      context.arc(0, 0, BOSS.radius + 12, from, from + 0.62);
+      context.stroke();
+    }
+    // The hull: a broad hexagon, dark inside, boss-red at the edge.
+    context.fillStyle = '#2a0a16';
+    context.lineWidth = 3;
+    context.beginPath();
+    for (let i = 0; i < 6; i += 1) {
+      const angle = (i / 6) * Math.PI * 2 + Math.PI / 6;
+      const px = Math.cos(angle) * BOSS.radius;
+      const py = Math.sin(angle) * BOSS.radius * 0.78;
+      if (i === 0) context.moveTo(px, py);
+      else context.lineTo(px, py);
+    }
+    context.closePath();
+    context.fill();
+    context.stroke();
+    glow(PALETTE.boss, 0);
+    if (boss.flash > 0) {
+      context.globalAlpha = Math.min(1, boss.flash / 0.06) * 0.55;
+      context.fillStyle = '#ffffff';
+      context.fill();
+      context.globalAlpha = 1;
+    }
+    // Wing guns.
+    context.fillStyle = PALETTE.boss;
+    context.fillRect(-BOSS.radius - 6, 8, 16, 10);
+    context.fillRect(BOSS.radius - 10, 8, 16, 10);
+    // The eye, tracking the ship.
+    const look = Math.atan2(state.ship.y - boss.y, state.ship.x - boss.x);
+    context.fillStyle = PALETTE.bossCore;
+    context.beginPath();
+    context.arc(Math.cos(look) * 9, Math.sin(look) * 7, 13, 0, Math.PI * 2);
+    context.fill();
+    context.fillStyle = PALETTE.boss;
+    context.beginPath();
+    context.arc(Math.cos(look) * 13, Math.sin(look) * 10, 6, 0, Math.PI * 2);
     context.fill();
     context.restore();
   }
 
   function drawPowerup(powerup, elapsed) {
-    const colors = { shield: PALETTE.shield, rapid: PALETTE.rapid, magnet: PALETTE.magnet };
-    const letters = { shield: 'S', rapid: 'R', magnet: 'M' };
+    const colors = {
+      shield: PALETTE.shield, rapid: PALETTE.rapid, magnet: PALETTE.magnet,
+      twin: PALETTE.twin, life: PALETTE.life,
+    };
+    const letters = { shield: 'S', rapid: 'R', magnet: 'M', twin: 'T', life: '+' };
     const color = colors[powerup.type];
     const alpha = powerup.life < 3 ? (Math.floor(elapsed * 6) % 2 === 0 ? 1 : 0.25) : 1;
     context.save();
@@ -268,15 +395,31 @@ export function createRenderer(canvas) {
     context.globalAlpha = 1;
   }
 
+  /** A red edge-glow that fades after the ship takes a hit: the cause of the pain
+   *  is on screen the frame it happens. */
+  function drawDamageVignette(state) {
+    if (state.flashRed <= 0) return;
+    const gradient = context.createRadialGradient(
+      FIELD.width / 2, FIELD.height / 2, FIELD.height * 0.36,
+      FIELD.width / 2, FIELD.height / 2, FIELD.height * 0.78,
+    );
+    gradient.addColorStop(0, 'rgba(255,40,60,0)');
+    gradient.addColorStop(1, `rgba(255,40,60,${(state.flashRed / 0.3) * 0.42})`);
+    context.fillStyle = gradient;
+    context.fillRect(0, 0, FIELD.width, FIELD.height);
+  }
+
   function drawField(state) {
     drawBackground(state.elapsed);
     for (const pod of state.pods) if (pod.active) drawPod(pod);
     for (const rock of state.asteroids) if (rock.active) drawAsteroid(rock);
-    for (const drone of state.drones) if (drone.active) drawDrone(drone);
+    for (const drone of state.drones) if (drone.active) drawDrone(drone, state.elapsed);
+    if (state.boss.active) drawBoss(state);
     for (const powerup of state.powerups) if (powerup.active) drawPowerup(powerup, state.elapsed);
     drawBullets(state);
     drawShip(state);
     drawParticles(state);
+    drawDamageVignette(state);
   }
 
   function drawShipIcon(x, y, size, color) {
@@ -301,23 +444,44 @@ export function createRenderer(canvas) {
     // Wave at the top left.
     text(waveLabel(state.wave), 24, 18, 24, PALETTE.text, 'left');
     // Lives in the top-right corner, as little ships, with the best score under them.
-    const firstLife = FIELD.width - 24 - LIVES * (LIFE_SIZE + LIFE_GAP) + LIFE_GAP;
-    for (let life = 0; life < LIVES; life += 1) {
+    // The row is sized for the most lives the ship can hold, so icons never jump.
+    const firstLife = FIELD.width - 24 - LIVES_MAX * (LIFE_SIZE + LIFE_GAP) + LIFE_GAP;
+    for (let life = 0; life < LIVES_MAX; life += 1) {
       drawShipIcon(
         firstLife + life * (LIFE_SIZE + LIFE_GAP) + LIFE_SIZE / 2, 30,
         LIFE_SIZE / 2, life < state.lives ? PALETTE.ship : '#2a3040',
       );
     }
     text(bestLabel(best), FIELD.width - 24, 48, 18, PALETTE.muted, 'right');
-    // Combo under the score, with a draining timer bar.
+    // Combo under the score: a draining timer bar, and a pip for each multiplier step.
     if (state.combo > 1) {
-      text(comboLabel(state.combo), FIELD.width / 2, 50, 22, PALETTE.pod, 'center');
+      const label = comboLabel(state.combo) + (state.combo >= POD.comboMax ? ' MAX' : '');
+      text(label, FIELD.width / 2, 50, 22, state.combo >= POD.comboMax ? PALETTE.danger : PALETTE.pod, 'center');
       const barWidth = 120;
-      const fraction = Math.max(0, state.comboTimer / 3.0);
+      const fraction = Math.max(0, state.comboTimer / POD.comboWindow);
       context.fillStyle = '#2a3040';
       context.fillRect(FIELD.width / 2 - barWidth / 2, 78, barWidth, 5);
       context.fillStyle = PALETTE.pod;
       context.fillRect(FIELD.width / 2 - barWidth / 2, 78, barWidth * fraction, 5);
+      const pip = 9;
+      const pipsWidth = POD.comboMax * pip + (POD.comboMax - 1) * 4;
+      for (let index = 0; index < POD.comboMax; index += 1) {
+        context.fillStyle = index < state.combo ? PALETTE.pod : '#2a3040';
+        context.fillRect(FIELD.width / 2 - pipsWidth / 2 + index * (pip + 4), 88, pip, 5);
+      }
+    }
+    // The Dreadnought's health, along the bottom centre, while it is on the field.
+    if (state.boss.active) {
+      const barWidth = 460;
+      const fraction = Math.max(0, state.boss.hp / state.boss.maxHp);
+      text('DREADNOUGHT', FIELD.width / 2, FIELD.height - 52, 15, PALETTE.boss, 'center');
+      context.fillStyle = '#2a0a16';
+      context.fillRect(FIELD.width / 2 - barWidth / 2, FIELD.height - 32, barWidth, 11);
+      context.fillStyle = PALETTE.boss;
+      context.fillRect(FIELD.width / 2 - barWidth / 2, FIELD.height - 32, barWidth * fraction, 11);
+      context.strokeStyle = PALETTE.boss;
+      context.lineWidth = 1;
+      context.strokeRect(FIELD.width / 2 - barWidth / 2, FIELD.height - 32, barWidth, 11);
     }
     // Active power-ups, bottom left, with their remaining seconds.
     let slot = 0;
@@ -325,6 +489,7 @@ export function createRenderer(canvas) {
       state.ship.shield > 0 ? ['SHIELD', state.ship.shield, PALETTE.shield] : null,
       state.ship.rapid > 0 ? ['RAPID', state.ship.rapid, PALETTE.rapid] : null,
       state.ship.magnet > 0 ? ['MAGNET', state.ship.magnet, PALETTE.magnet] : null,
+      state.ship.twin > 0 ? ['TWIN', state.ship.twin, PALETTE.twin] : null,
     ];
     for (const timer of timers) {
       if (timer === null) continue;
@@ -334,8 +499,14 @@ export function createRenderer(canvas) {
     }
     // Wave banners.
     if (state.wavePhase === 'intro') {
-      text(`WAVE ${state.wave}`, FIELD.width / 2, 250, 54, PALETTE.text, 'center');
-      text(state.wave === 1 ? 'Salvage the pods. Dodge the rocks.' : 'It gets faster from here.', FIELD.width / 2, 316, 22, PALETTE.muted, 'center');
+      if (state.wave % BOSS.every === 0) {
+        const blink = Math.floor(state.elapsed * 3) % 2 === 0;
+        text('WARNING', FIELD.width / 2, 236, 58, blink ? PALETTE.danger : PALETTE.text, 'center');
+        text(`Wave ${state.wave}: the Dreadnought has come for the salvage.`, FIELD.width / 2, 308, 23, PALETTE.muted, 'center');
+      } else {
+        text(`WAVE ${state.wave}`, FIELD.width / 2, 250, 54, PALETTE.text, 'center');
+        text(state.wave === 1 ? 'Salvage the pods. Dodge the rocks.' : 'It gets faster from here.', FIELD.width / 2, 316, 22, PALETTE.muted, 'center');
+      }
     } else if (state.wavePhase === 'clear') {
       text('WAVE CLEAR', FIELD.width / 2, 250, 54, PALETTE.shield, 'center');
       text(`Bonus +${100 * state.wave}`, FIELD.width / 2, 316, 24, PALETTE.pod, 'center');
@@ -391,14 +562,15 @@ export function createRenderer(canvas) {
 
   const TITLE_LINES = [
     'Pilot a salvage ship through the debris field.',
-    'Collect glowing cargo pods — chain them for a combo up to x8.',
-    'Blast asteroids and drones, or dodge them. Grab S / R / M power-ups.',
-    'Move: WASD or arrows · Aim with the mouse.',
-    'Fire: click or Space · Pause: P',
+    'Chain cargo pods into a combo up to x8 — kills keep it alive.',
+    'Near misses pay a graze bonus. Thread the rocks, do not hug the walls.',
+    'Hunters, weavers and chargers hunt you; every 5th wave, the Dreadnought.',
+    'Power-ups: S shield · R rapid · M magnet · T twin cannon · + extra ship.',
+    'Move: WASD or arrows · Aim: mouse · Fire: click or Space · Pause: P · Mute: M',
     '',
   ];
   const PAUSED_LINES = ['The debris will wait for you.'];
-  const OVER_LINES = ['', '', ''];
+  const OVER_LINES = ['', '', '', ''];
 
   /** Paint one frame: the field, then the HUD or a panel for the screen the game is on. */
   function draw(state, screen, best) {
@@ -410,10 +582,10 @@ export function createRenderer(canvas) {
     context.setTransform(view.scale, 0, 0, view.scale, view.x + shakeX * view.scale, view.y + shakeY * view.scale);
     drawField(state);
     if (screen === SCREEN_TITLE) {
-      TITLE_LINES[5] = bestLabel(best);
+      TITLE_LINES[6] = bestLabel(best);
       drawPanel('STARLIGHT SALVAGE', TITLE_LINES, null, { ...buttonRect(TITLE_LINES.length), label: BUTTONS.start.label });
       context.textBaseline = 'alphabetic';
-      text('or press Space to launch', FIELD.width / 2, 640, 20, PALETTE.muted, 'center');
+      text('or press Space to launch', FIELD.width / 2, 656, 20, PALETTE.muted, 'center');
       return;
     }
     drawHud(state, best);
@@ -423,9 +595,10 @@ export function createRenderer(canvas) {
       OVER_LINES[0] = finalLabel(state.score);
       OVER_LINES[1] = bestLabel(best);
       OVER_LINES[2] = `Waves cleared: ${state.wave - 1} · Hazards destroyed: ${state.kills}`;
+      OVER_LINES[3] = `Near misses: ${state.grazes} · Combo fed by pods and kills alike`;
       drawPanel('GAME OVER', OVER_LINES, null, { ...buttonRect(OVER_LINES.length), label: BUTTONS.restart.label });
       context.textBaseline = 'alphabetic';
-      text('or press Space to fly again', FIELD.width / 2, 648, 20, PALETTE.muted, 'center');
+      text('or press Space to fly again', FIELD.width / 2, 656, 20, PALETTE.muted, 'center');
     }
   }
 

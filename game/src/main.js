@@ -7,8 +7,11 @@
 // for a screenshot.
 import { BEST_KEY, FIELD, STEP } from './config.js';
 import { createRandom } from './random.js';
-import { createWorld, EVENT_EXPLODE, EVENT_HIT, EVENT_OVER, EVENT_PICKUP, EVENT_POWERUP, EVENT_SHOOT, EVENT_WAVE } from './world.js';
-import { ACTION_CONFIRM, ACTION_PAUSE, createInput } from './input.js';
+import {
+  createWorld, EVENT_BOSS, EVENT_BOSS_DOWN, EVENT_EXPLODE, EVENT_GRAZE, EVENT_HIT,
+  EVENT_LIFE, EVENT_OVER, EVENT_PICKUP, EVENT_POWERUP, EVENT_SHOOT, EVENT_WAVE,
+} from './world.js';
+import { ACTION_CONFIRM, ACTION_MUTE, ACTION_PAUSE, createInput } from './input.js';
 import { createAudio } from './audio.js';
 import { createRenderer, SCREEN_OVER, SCREEN_PAUSED, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
 import { stageShot } from './shots.js';
@@ -90,7 +93,20 @@ function runGame() {
     if (events & EVENT_SHOOT) audio.shoot();
     if (events & EVENT_EXPLODE) audio.explode(false);
     if (events & EVENT_POWERUP) audio.powerup();
+    if (events & EVENT_LIFE) {
+      audio.lifeUp();
+      announce(`Extra ship. ${world.state.lives} ships left.`);
+    }
     if (events & EVENT_WAVE) audio.waveClear();
+    if (events & EVENT_BOSS) {
+      audio.bossAlarm();
+      announce('Warning. The Dreadnought has arrived.');
+    }
+    if (events & EVENT_BOSS_DOWN) {
+      audio.bossDown();
+      announce('Dreadnought down.');
+    }
+    if (events & EVENT_GRAZE) audio.graze();
     if (events & EVENT_HIT) {
       audio.hit();
       announce(world.state.lives === 1 ? 'Hit. 1 life left.' : `Hit. ${world.state.lives} lives left.`);
@@ -128,6 +144,10 @@ function runGame() {
       }
       // Any click also unlocks audio, so the first shot is heard.
       audio.unlock();
+    }
+    if (actions & ACTION_MUTE) {
+      const muted = audio.toggleMute();
+      announce(muted ? 'Sound off.' : 'Sound on.');
     }
     if (actions & ACTION_CONFIRM) {
       audio.unlock();

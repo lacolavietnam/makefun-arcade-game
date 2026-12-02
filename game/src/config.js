@@ -24,9 +24,15 @@ export const SHIP = {
   /** Seconds the magnet lasts. */
   magnetTime: 10,
   magnetRadius: 260,
+  /** Seconds the twin cannon lasts: two parallel shots instead of one. */
+  twinTime: 9,
+  /** How far apart the twin cannon's two barrels sit, in pixels. */
+  twinSpread: 10,
 };
 
 export const LIVES = 3;
+/** An extra-life power-up can never take the ship count past this. */
+export const LIVES_MAX = 5;
 
 /** Cargo pods: the points, the combo they feed, and how they drift. */
 export const POD = {
@@ -41,6 +47,19 @@ export const POD = {
   comboMax: 8,
 };
 
+/** The combo is fed by fighting, not only by pickups: every kill rewinds its timer
+ *  part-way, so a pilot who keeps blasting keeps the multiplier alive — and has to
+ *  stay in the thick of it, where the rocks are, to do so. */
+export const COMBO = {
+  /** Fraction of the combo window a kill hands back. */
+  killRefresh: 0.55,
+  /** Points for a near miss: a rock or a shot that passes within grazeRange of the
+   *  hull without touching it. Paid once per hazard, and it feeds the combo timer. */
+  grazePoints: 25,
+  /** How close, beyond touching distance, still counts as a graze. */
+  grazeRange: 30,
+};
+
 /** Asteroids come in three sizes; a big one splits into two medium, a medium into two small. */
 export const ASTEROID = {
   big: { radius: 46, hp: 3, points: 40, speed: 55 },
@@ -52,19 +71,53 @@ export const ASTEROID = {
   spin: 1.6,
 };
 
-/** Enemy drones: they chase the ship and fire aimed shots. */
+/** Enemy drones, three kinds with three tempers.
+ *  Hunters (from wave 2) close to stand-off range, strafe and fire aimed shots.
+ *  Weavers (from wave 3) are fast and fragile, sliding side to side as they come.
+ *  Chargers (from wave 4) stalk slowly, flash a warning, then dash straight at the ship. */
 export const DRONE = {
-  radius: 18,
-  hp: 2,
-  points: 150,
-  speed: 130,
-  speedPerWave: 8,
-  fireInterval: 2.4,
-  fireIntervalMin: 1.3,
+  hunter: {
+    radius: 18, hp: 2, points: 150, speed: 130, speedPerWave: 8,
+    fireInterval: 2.4, fireIntervalMin: 1.3, standOff: 260,
+  },
+  weaver: {
+    radius: 15, hp: 1, points: 200, speed: 185, speedPerWave: 6,
+    fireInterval: 3.1, fireIntervalMin: 1.9, standOff: 205,
+    /** How wide and how fast the sideways slide is, in pixels and radians a second. */
+    weaveWidth: 120, weaveRate: 2.6,
+  },
+  charger: {
+    radius: 21, hp: 3, points: 250, speed: 105, speedPerWave: 5,
+    /** The dash: a telegraphed half-second of flashing, then this speed, locked on. */
+    dashSpeed: 470, windupSeconds: 0.5, dashSeconds: 0.45, dashCooldown: 2.3,
+    dashRange: 430,
+  },
   bulletSpeed: 300,
   bulletRadius: 6,
-  /** They hold this distance from the ship instead of ramming it. */
-  standOff: 260,
+};
+
+/** The Dreadnought: a capital ship that owns every fifth wave. It parks at the top
+ *  of the field, strafes slowly, and alternates radial shell bursts with aimed
+ *  three-shot fans. Bringing it down pays a fortune and drops two power-ups. */
+export const BOSS = {
+  radius: 56,
+  hp: 42,
+  /** Hull strength grows a little each time it comes back. */
+  hpPerReturn: 10,
+  points: 1500,
+  /** Where it parks, and how fast it slides along there. */
+  parkY: 128,
+  strafeSpeed: 55,
+  enterSpeed: 90,
+  fireInterval: 1.45,
+  /** Below this share of its hull the Dreadnought is enraged and fires faster:
+   *  the end of the fight is the dangerous part. */
+  enrageBelow: 0.3,
+  enrageFireInterval: 0.95,
+  burstCount: 12,
+  bulletSpeed: 305,
+  /** Every fifth wave is a Dreadnought wave. */
+  every: 5,
 };
 
 /** Power-ups dropped by destroyed asteroids and drones. */
@@ -73,7 +126,10 @@ export const POWERUP = {
   drift: 26,
   life: 12,
   dropChance: 0.16,
-  types: ['shield', 'rapid', 'magnet'],
+  /** The drop table, weighted: the extra life is the rare one. */
+  table: [
+    ['shield', 3], ['rapid', 3], ['magnet', 2], ['twin', 2], ['life', 1],
+  ],
 };
 
 /** One wave: how many of each hazard it opens with, and the clear bonus. */
@@ -92,7 +148,7 @@ export const WAVE = {
 export const BULLET = { life: 1.1 };
 
 /** How many particles the pools hold; allocated once, at boot. */
-export const POOL = { bullets: 96, enemyBullets: 64, pods: 10, asteroids: 40, drones: 8, powerups: 8, particles: 320 };
+export const POOL = { bullets: 128, enemyBullets: 96, pods: 10, asteroids: 40, drones: 10, powerups: 8, particles: 384 };
 
 export const PALETTE = {
   backdrop: '#04050d',
@@ -107,11 +163,19 @@ export const PALETTE = {
   podCore: '#fff3b0',
   asteroid: '#b8a6c9',
   asteroidEdge: '#8a6fa8',
-  drone: '#ff3df0',
-  droneCore: '#ffd7fb',
+  hunter: '#ff3df0',
+  hunterCore: '#ffd7fb',
+  weaver: '#2dffb2',
+  weaverCore: '#d9ffee',
+  charger: '#ffb03a',
+  chargerCore: '#fff0d6',
+  boss: '#ff3860',
+  bossCore: '#ffe3ea',
   shield: '#59ff8a',
   rapid: '#ff9f1c',
   magnet: '#7aa5ff',
+  twin: '#c792ff',
+  life: '#ff6b9d',
   text: '#eef6ff',
   muted: '#93a7c4',
   danger: '#ff4d5e',

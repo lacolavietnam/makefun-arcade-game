@@ -2,15 +2,21 @@
 // rules forward from a fresh world for a fixed number of steps, steered by a simple
 // autopilot (chase the nearest cargo pod, keep clear of asteroids, shoot at the nearest
 // hazard), so the frame is what a short game really looks like and the same seed always
-// gives the same frame. The end scene's pilot is careless, so it is caught out once the
-// field fills up, as a hurried player is.
+// gives the same frame. The action scene jumps straight to a Dreadnought wave, so the
+// capital ship and its health bar are in the shot. The end scene's pilot is careless,
+// so it is caught out once the field fills up, as a hurried player is.
 import { FIELD, SHIP, STEP } from './config.js';
 import { EVENT_OVER } from './world.js';
 import { SCREEN_OVER, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
 
 const START_SECONDS = 5;
 const PLAY_SECONDS = 20;
-const ACTION_SECONDS = 38;
+/** The boss fight is staged for this long: long enough for the Dreadnought to be
+ *  parked, firing and visibly hurt, short enough that the pilot is still flying. */
+const ACTION_SECONDS = 14;
+/** The end scene's pilot plays properly for this long first, banking a real score,
+ *  and only then turns careless and is caught out. */
+const END_PROPER_SECONDS = 25;
 const END_LIMIT_SECONDS = 600;
 
 /** How far ahead, in seconds, the autopilot looks for an incoming asteroid. */
@@ -20,7 +26,7 @@ const SAMPLE = 1 / 30;
 /** Extra room, each side, it keeps between the ship and an asteroid. */
 const MARGIN = 26;
 
-/** The nearest active hazard (asteroid or drone), or null. */
+/** The nearest active hazard (asteroid, drone or the Dreadnought), or null. */
 function nearestHazard(state) {
   let found = null;
   let foundDist = Infinity;
@@ -33,6 +39,10 @@ function nearestHazard(state) {
     if (!drone.active) continue;
     const dist = Math.hypot(drone.x - state.ship.x, drone.y - state.ship.y);
     if (dist < foundDist) { foundDist = dist; found = { x: drone.x, y: drone.y, dist }; }
+  }
+  if (state.boss.active) {
+    const dist = Math.hypot(state.boss.x - state.ship.x, state.boss.y - state.ship.y);
+    if (dist < foundDist) { found = { x: state.boss.x, y: state.boss.y, dist }; }
   }
   return found;
 }
@@ -105,10 +115,12 @@ function autopilot(state, horizon) {
   };
 }
 
-/** A careless pilot: it drifts, never fires, and is soon caught out. */
+/** A careless pilot: it wanders in a slow circle, never fires, and is soon caught
+ *  out. (A straight-line drift parks it in a corner, where a thinned-out field may
+ *  never reach it; the circle takes it through the traffic instead.) */
 function carelessPilot(state) {
   return {
-    mx: 0.3, my: 0.2,
+    mx: Math.cos(state.elapsed * 0.35), my: Math.sin(state.elapsed * 0.35),
     fire: false,
     ax: state.ship.x, ay: state.ship.y - 100,
   };
@@ -126,11 +138,26 @@ export function stageShot(name, world) {
     }
     return { screen: SCREEN_TITLE, best: 0 };
   }
+  if (name === 'action') {
+    // Skip ahead to the Dreadnought's wave: clear the opening field, then open
+    // wave 5 over it, so the staged fight is the boss fight itself.
+    for (const rock of world.state.asteroids) rock.active = false;
+    for (const drone of world.state.drones) drone.active = false;
+    world.startWave(5);
+  }
   const limit = name === 'end' ? END_LIMIT_SECONDS : name === 'action' ? ACTION_SECONDS : PLAY_SECONDS;
   const horizon = name === 'action' ? HORIZON_ACTION : HORIZON_PLAY;
-  const pilot = name === 'end' ? carelessPilot : autopilot;
+  let refilled = false;
   for (let index = 0; index < limit / STEP; index += 1) {
-    const control = pilot === carelessPilot
+    // The end scene: a proper pilot until END_PROPER_SECONDS, then a careless one.
+    const careless = name === 'end' && index * STEP >= END_PROPER_SECONDS;
+    if (careless && !refilled) {
+      // The proper pilot thinned the field out; open the next wave over it so the
+      // careless pilot has traffic to be caught in.
+      refilled = true;
+      world.startWave(world.state.wave + 1);
+    }
+    const control = careless
       ? carelessPilot(world.state)
       : autopilot(world.state, horizon);
     if (world.step(STEP, control, false) & EVENT_OVER) break;
