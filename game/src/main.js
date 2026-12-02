@@ -8,9 +8,9 @@
 import { BEST_KEY, FIELD, STEP } from './config.js';
 import { createRandom } from './random.js';
 import {
-  createWorld, EVENT_BOMB, EVENT_BOMB_GAIN, EVENT_BOSS, EVENT_BOSS_DOWN, EVENT_BOSS_PHASE, EVENT_DASH,
-  EVENT_EXPLODE, EVENT_GRAZE, EVENT_HIT, EVENT_LIFE, EVENT_OVER, EVENT_PICKUP, EVENT_POWERUP,
-  EVENT_SHOOT, EVENT_SHOWER, EVENT_WAVE,
+  createWorld, EVENT_BOMB, EVENT_BOMB_GAIN, EVENT_BOSS, EVENT_BOSS_DOWN, EVENT_BOSS_PHASE,
+  EVENT_BUBBLE_POP, EVENT_DASH, EVENT_EXPLODE, EVENT_GRAZE, EVENT_HIT, EVENT_LIFE, EVENT_OVER,
+  EVENT_PICKUP, EVENT_POWERUP, EVENT_RANK, EVENT_SHOOT, EVENT_SHOWER, EVENT_WAVE,
 } from './world.js';
 import { ACTION_CONFIRM, ACTION_MUTE, ACTION_PAUSE, createInput } from './input.js';
 import { createAudio } from './audio.js';
@@ -101,7 +101,9 @@ function runGame() {
     if (events & EVENT_WAVE) audio.waveClear();
     if (events & EVENT_BOSS) {
       audio.bossAlarm();
-      announce('Warning. The Dreadnought has arrived.');
+      announce(world.state.boss.prime
+        ? 'Warning. The Dreadnought Prime has arrived.'
+        : 'Warning. The Dreadnought has arrived.');
     }
     if (events & EVENT_BOSS_DOWN) {
       audio.bossDown();
@@ -117,12 +119,20 @@ function runGame() {
       announce(`Bomb armed. ${world.state.bombs} in the rack.`);
     }
     if (events & EVENT_GRAZE) audio.graze();
+    if (events & EVENT_BUBBLE_POP) {
+      audio.bubblePop();
+      announce('Bubble popped. The ship is unharmed.');
+    }
+    if (events & EVENT_RANK) {
+      audio.rankUp(world.state.rank);
+      announce(`Rank ${world.state.rank}.`);
+    }
     if (events & EVENT_DASH) audio.dash();
     if (events & EVENT_SHOWER) {
       audio.shower();
       announce('Meteor shower incoming.');
     }
-    if (events & EVENT_HIT) {
+    if ((events & EVENT_HIT) && !(events & EVENT_BUBBLE_POP)) {
       audio.hit();
       announce(world.state.lives === 1 ? 'Hit. 1 life left.' : `Hit. ${world.state.lives} lives left.`);
     }

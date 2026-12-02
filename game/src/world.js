@@ -4,7 +4,11 @@
 // multiplier and the score. The ship can dash — a short, untouchable burst of thrust —
 // and carries a limited bomb that clears everything hostile around it, earned by
 // combo milestones and clean wave clears. The Dreadnought, at half hull, warns and
-// then unleashes a brood of weavers and denser fire. Long waves are interrupted by
+// then unleashes a brood of weavers and denser fire. From wave 10 the Dreadnought
+// is the Prime: violet armour, a thicker hull, denser and faster bursts, and a
+// brood that mixes splitters in with the weavers. Splitters and chargers sometimes
+// drop a bubble — a ring that eats exactly one hit — and the combo wears letter
+// ranks (C, B, A, S) as it climbs. Long waves are interrupted by
 // meteor showers, small rocks raining from the top of the field, and the deaths that
 // matter freeze the world for a breath (hit-stop). step() advances one fixed step
 // and returns what happened as bit flags, so the caller can react (sound, shake,
@@ -12,7 +16,7 @@
 // createWorld returns.
 
 import {
-  ASTEROID, BOMB, BOSS, BULLET, COMBO, DASH, DRONE, FIELD, HITSTOP, LIVES, LIVES_MAX, METEOR, POD, POOL, POWERUP, SHIP, WAVE,
+  ASTEROID, BOMB, BOSS, BUBBLE, BULLET, COMBO, DASH, DRONE, FIELD, HITSTOP, LIVES, LIVES_MAX, METEOR, POD, POOL, POWERUP, RANK, SHIP, WAVE,
 } from './config.js';
 import { randomAngle, randomRange } from './random.js';
 
@@ -32,10 +36,13 @@ export const EVENT_SHOWER = 4096;
 export const EVENT_BOMB = 8192;
 export const EVENT_BOMB_GAIN = 16384;
 export const EVENT_BOSS_PHASE = 32768;
+export const EVENT_BUBBLE_POP = 65536;
+export const EVENT_RANK = 131072;
 
 /** The burst colour each power-up kind leaves behind, matching render.js's palette. */
 const POWERUP_COLORS = {
   shield: '#59ff8a', rapid: '#ff9f1c', magnet: '#7aa5ff', twin: '#c792ff', life: '#ff6b9d',
+  bubble: '#9be8ff',
 };
 
 /** The burst colours each drone kind dies in, matching render.js's palette. */
@@ -71,6 +78,9 @@ export function createWorld(random) {
   const ship = {
     x: FIELD.width / 2, y: FIELD.height / 2, vx: 0, vy: 0, angle: -Math.PI / 2,
     invulnerable: 0, shield: 0, rapid: 0, magnet: 0, twin: 0, fireTimer: 0,
+    // The bubble: true while a one-hit ring is carried. Not a timer — it lasts
+    // until something lands on it, and then it is gone.
+    bubble: false,
     // The dash: time left in the burst, time until the next one, the locked-in
     // burst direction, and the untouchable breath that follows the burst.
     dashTime: 0, dashCooldown: 0, dashDirX: 0, dashDirY: -1, grace: 0,
@@ -110,11 +120,15 @@ export function createWorld(random) {
     active: false, x: 0, y: 0, vx: 0, hp: 0, maxHp: 1, phase: 'enter',
     fireTimer: 0, attackFlip: false, spin: 0, flash: 0, announced: false,
     phase2: false, phase2Warn: 0,
+    // The Prime rematch: from wave 10 the Dreadnought wears violet armour.
+    prime: false,
   };
 
   const state = {
     ship, bullets, enemyBullets, pods, asteroids, drones, powerups, particles, rings, boss,
     score: 0, combo: 1, comboTimer: 0, lives: LIVES, wave: 1,
+    // The combo's letter rank ('' below C): RANK.steps against the multiplier.
+    rank: '',
     wavePhase: 'intro', waveTimer: WAVE.introSeconds, elapsed: 0,
     podTimer: POD.spawnInterval, shake: 0, kills: 0, grazes: 0, flashRed: 0,
     // The bomb stock, the hit-stop freeze still to run, the white flash a bomb
@@ -136,6 +150,7 @@ export function createWorld(random) {
     ship.rapid = 0;
     ship.magnet = 0;
     ship.twin = 0;
+    ship.bubble = false;
     ship.fireTimer = 0;
     ship.dashTime = 0;
     ship.dashCooldown = 0;
@@ -151,6 +166,7 @@ export function createWorld(random) {
     state.score = 0;
     state.combo = 1;
     state.comboTimer = 0;
+    state.rank = '';
     state.lives = LIVES;
     state.wave = 1;
     state.wavePhase = 'intro';
@@ -326,12 +342,33 @@ export function createWorld(random) {
     mini.marked = false;
   }
 
+  /** The letter rank a combo multiplier has earned, '' below the first step. */
+  function rankFor(combo) {
+    let rank = '';
+    for (const [letter, at] of RANK.steps) {
+      if (combo >= at) rank = letter;
+    }
+    return rank;
+  }
+
+  /** How high a letter sits on the ladder, for telling a climb from a fall. */
+  function rankHeight(letter) {
+    if (letter === '') return 0;
+    for (let index = 0; index < RANK.steps.length; index += 1) {
+      if (RANK.steps[index][0] === letter) return index + 1;
+    }
+    return 0;
+  }
+
   function spawnBoss(wave) {
     boss.active = true;
     boss.x = FIELD.width / 2;
     boss.y = -BOSS.radius - 12;
     boss.vx = 0;
-    boss.maxHp = BOSS.hp + BOSS.hpPerReturn * (wave / BOSS.every - 1);
+    // From the second encounter on, the Dreadnought that comes is the Prime:
+    // the usual return growth, plus its own extra armour on top.
+    boss.prime = wave >= BOSS.primeFromWave;
+    boss.maxHp = BOSS.hp + BOSS.hpPerReturn * (wave / BOSS.every - 1) + (boss.prime ? BOSS.primeHp : 0);
     boss.hp = boss.maxHp;
     boss.phase = 'enter';
     boss.fireTimer = BOSS.fireInterval;
@@ -383,7 +420,10 @@ export function createWorld(random) {
     pod.spin = randomRange(random, -0.8, 0.8);
   }
 
-  function spawnPowerup(x, y) {
+  /** A power-up at (x, y): its kind rolled on the drop table, unless `forced`
+   *  names one — the bubble is never on the table; only splitter and charger
+   *  deaths drop it, and they drop it by name. */
+  function spawnPowerup(x, y, forced = null) {
     const powerup = free(powerups);
     if (powerup === null) return;
     powerup.active = true;
@@ -392,13 +432,17 @@ export function createWorld(random) {
     const angle = randomAngle(random);
     powerup.vx = Math.cos(angle) * POWERUP.drift;
     powerup.vy = Math.sin(angle) * POWERUP.drift;
-    let total = 0;
-    for (const entry of POWERUP.table) total += entry[1];
-    let roll = random() * total;
-    powerup.type = POWERUP.table[0][0];
-    for (const entry of POWERUP.table) {
-      roll -= entry[1];
-      if (roll <= 0) { powerup.type = entry[0]; break; }
+    if (forced !== null) {
+      powerup.type = forced;
+    } else {
+      let total = 0;
+      for (const entry of POWERUP.table) total += entry[1];
+      let roll = random() * total;
+      powerup.type = POWERUP.table[0][0];
+      for (const entry of POWERUP.table) {
+        roll -= entry[1];
+        if (roll <= 0) { powerup.type = entry[0]; break; }
+      }
     }
     powerup.life = POWERUP.life;
   }
@@ -478,22 +522,32 @@ export function createWorld(random) {
         spawnMini(drone.x, drone.y, base + (index / DRONE.splitter.minis) * Math.PI * 2);
       }
     }
-    maybeDrop(drone.x, drone.y);
+    // Splitters and chargers — the two kinds that get in the ship's face —
+    // sometimes leave a bubble behind: one free hit, dropped where they died.
+    // A bubble drop takes the place of the usual table roll, never both.
+    if ((drone.kind === 'splitter' || drone.kind === 'charger') && random() < BUBBLE.dropChance) {
+      spawnPowerup(drone.x, drone.y, 'bubble');
+    } else {
+      maybeDrop(drone.x, drone.y);
+    }
     return events | EVENT_EXPLODE;
   }
 
   function destroyBoss(events) {
     boss.active = false;
     state.kills += 1;
-    state.score += BOSS.points * state.combo;
+    // The Prime pays the rematch price; a plain Dreadnought pays the usual one.
+    state.score += (boss.prime ? BOSS.primePoints : BOSS.points) * state.combo;
     feedCombo();
     state.shake = 16;
     state.hitStop = Math.max(state.hitStop, HITSTOP.bossDown);
-    burst(boss.x, boss.y, '#ff3860', 42, 340, 4);
-    burst(boss.x, boss.y, '#ffe3ea', 22, 240, 3);
+    const hull = boss.prime ? '#b45cff' : '#ff3860';
+    const core = boss.prime ? '#f0e2ff' : '#ffe3ea';
+    burst(boss.x, boss.y, hull, 42, 340, 4);
+    burst(boss.x, boss.y, core, 22, 240, 3);
     burst(boss.x, boss.y, '#ff9f1c', 18, 200, 3);
-    spawnRing(boss.x, boss.y, '#ff3860', 185, 5, 0.7);
-    spawnRing(boss.x, boss.y, '#ffe3ea', 120, 3, 0.55);
+    spawnRing(boss.x, boss.y, hull, 185, 5, 0.7);
+    spawnRing(boss.x, boss.y, core, 120, 3, 0.55);
     // A capital ship always leaves something worth salvaging: two power-ups.
     spawnPowerup(boss.x - 30, boss.y);
     spawnPowerup(boss.x + 30, boss.y);
@@ -544,10 +598,20 @@ export function createWorld(random) {
     return events | EVENT_BOMB;
   }
 
-  /** The ship takes a hit: shield eats it, otherwise a life is lost. Returns new events.
+  /** The ship takes a hit: the bubble eats the first one that lands, the timed
+   *  shield eats any while it lasts, otherwise a life is lost. Returns new events.
    *  Mid-dash — and in the breath of grace after one — nothing can touch the ship. */
   function damageShip(events) {
     if (ship.invulnerable > 0 || ship.dashTime > 0 || ship.grace > 0) return events;
+    if (ship.bubble) {
+      // The bubble pops: exactly one hit, spent. A breath of invulnerability
+      // follows so the same crowd cannot land a second hit on the same frame.
+      ship.bubble = false;
+      ship.invulnerable = 1.0;
+      burst(ship.x, ship.y, '#9be8ff', 20, 280, 3);
+      spawnRing(ship.x, ship.y, '#9be8ff', 64, 3, 0.35);
+      return events | EVENT_HIT | EVENT_BUBBLE_POP;
+    }
     if (ship.shield > 0) {
       ship.invulnerable = 1.0;
       burst(ship.x, ship.y, '#59ff8a', 18, 260, 3);
@@ -556,6 +620,7 @@ export function createWorld(random) {
     state.lives -= 1;
     state.combo = 1;
     state.comboTimer = 0;
+    state.rank = '';
     ship.invulnerable = SHIP.invulnerable;
     state.shake = 14;
     state.flashRed = 0.3;
@@ -620,7 +685,10 @@ export function createWorld(random) {
     if (state.bannerTimer > 0) state.bannerTimer = Math.max(0, state.bannerTimer - dt);
     if (state.comboTimer > 0) {
       state.comboTimer -= dt;
-      if (state.comboTimer <= 0) state.combo = 1;
+      if (state.comboTimer <= 0) {
+        state.combo = 1;
+        state.rank = '';
+      }
     }
     if (boss.active && !boss.announced) {
       boss.announced = true;
@@ -809,6 +877,17 @@ export function createWorld(random) {
         events |= EVENT_PICKUP;
         // Climbing onto a combo milestone arms a bomb.
         if (BOMB.earnAtCombo.includes(state.combo)) events = grantBomb(events);
+        // And climbing onto a new letter rank is announced; reaching S — the
+        // combo at its cap — gets the centre banner as well.
+        const climbed = rankFor(state.combo);
+        if (rankHeight(climbed) > rankHeight(state.rank)) {
+          state.rank = climbed;
+          events |= EVENT_RANK;
+          if (climbed === 'S') {
+            state.banner = 'RANK S — SALVAGE STORM';
+            state.bannerTimer = 2.4;
+          }
+        }
       }
     }
 
@@ -953,9 +1032,17 @@ export function createWorld(random) {
             if (boss.phase2Warn <= 0) {
               boss.phase2 = true;
               for (let index = 0; index < BOSS.phase2Weavers; index += 1) spawnDrone('weaver');
-              spawnRing(boss.x, boss.y, '#ff3860', 170, 5, 0.6);
-              burst(boss.x, boss.y, '#ff3860', 30, 300, 3);
-              state.banner = 'THE DREADNOUGHT UNLEASHES ITS BROOD';
+              // The Prime's brood is mixed: splitters ride out with the weavers,
+              // and every splitter is two minis waiting to happen.
+              if (boss.prime) {
+                for (let index = 0; index < BOSS.primePhase2Splitters; index += 1) spawnDrone('splitter');
+              }
+              const hull = boss.prime ? '#b45cff' : '#ff3860';
+              spawnRing(boss.x, boss.y, hull, 170, 5, 0.6);
+              burst(boss.x, boss.y, hull, 30, 300, 3);
+              state.banner = boss.prime
+                ? 'THE DREADNOUGHT PRIME UNLEASHES ITS BROOD'
+                : 'THE DREADNOUGHT UNLEASHES ITS BROOD';
               state.bannerTimer = 2.4;
               state.shake = Math.max(state.shake, 8);
               events |= EVENT_BOSS_PHASE;
@@ -965,12 +1052,16 @@ export function createWorld(random) {
             if (boss.fireTimer <= 0) {
               boss.attackFlip = !boss.attackFlip;
               if (boss.attackFlip) {
-                const count = boss.phase2 ? BOSS.phase2BurstCount : BOSS.burstCount;
+                // The Prime's radials are denser in both phases — more shells,
+                // on a tighter spin, is what makes the rematch feel like one.
+                const count = boss.prime
+                  ? (boss.phase2 ? BOSS.primePhase2BurstCount : BOSS.primeBurstCount)
+                  : (boss.phase2 ? BOSS.phase2BurstCount : BOSS.burstCount);
                 for (let index = 0; index < count; index += 1) {
                   const angle = boss.spin + (index / count) * Math.PI * 2;
                   fireEnemyShot(boss.x, boss.y + 20, angle, BOSS.bulletSpeed);
                 }
-                boss.spin += boss.phase2 ? 0.3 : 0.42;
+                boss.spin += boss.prime ? 0.26 : boss.phase2 ? 0.3 : 0.42;
               } else {
                 const aim = Math.atan2(ship.y - boss.y, ship.x - boss.x);
                 for (const offset of [-0.22, 0, 0.22]) {
@@ -978,8 +1069,10 @@ export function createWorld(random) {
                 }
               }
               boss.fireTimer = boss.hp <= boss.maxHp * BOSS.enrageBelow
-                ? BOSS.enrageFireInterval
-                : boss.phase2 ? BOSS.phase2FireInterval : BOSS.fireInterval;
+                ? (boss.prime ? BOSS.primeEnrageFireInterval : BOSS.enrageFireInterval)
+                : boss.phase2
+                  ? (boss.prime ? BOSS.primePhase2FireInterval : BOSS.phase2FireInterval)
+                  : (boss.prime ? BOSS.primeFireInterval : BOSS.fireInterval);
             }
           }
           if (circleHit(boss.x, boss.y, BOSS.radius * 0.9, ship.x, ship.y, SHIP.radius)) {
@@ -999,7 +1092,12 @@ export function createWorld(random) {
       if (powerup.life <= 0) { powerup.active = false; continue; }
       if (!harmless && circleHit(powerup.x, powerup.y, POWERUP.radius, ship.x, ship.y, SHIP.radius)) {
         powerup.active = false;
-        if (powerup.type === 'shield') ship.shield = SHIP.shieldTime;
+        if (powerup.type === 'bubble') {
+          // One ring, carried until it pops. A second one, collected while the
+          // first is still up, is broken down for salvage instead.
+          if (ship.bubble) state.score += BUBBLE.heldPoints;
+          else ship.bubble = true;
+        } else if (powerup.type === 'shield') ship.shield = SHIP.shieldTime;
         else if (powerup.type === 'rapid') ship.rapid = SHIP.rapidTime;
         else if (powerup.type === 'magnet') ship.magnet = SHIP.magnetTime;
         else if (powerup.type === 'twin') ship.twin = SHIP.twinTime;

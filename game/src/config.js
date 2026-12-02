@@ -155,6 +155,21 @@ export const BOSS = {
   phase2Weavers: 3,
   phase2FireInterval: 1.02,
   phase2BurstCount: 16,
+  /** The rematch: from this wave on, the Dreadnought that comes is the Prime —
+   *  violet armour over a thicker hull, radial bursts that are denser and come
+   *  faster in both phases, and a brood that mixes splitters in with the
+   *  weavers when it unleashes. It is the game's climax, and it pays like one. */
+  primeFromWave: 10,
+  /** Extra hull the Prime carries, on top of the usual return growth. */
+  primeHp: 26,
+  primePoints: 2500,
+  primeBurstCount: 15,
+  primePhase2BurstCount: 20,
+  primeFireInterval: 1.18,
+  primePhase2FireInterval: 0.85,
+  primeEnrageFireInterval: 0.78,
+  /** Splitters shed alongside the weavers when the Prime unleashes. */
+  primePhase2Splitters: 2,
 };
 
 /** The bomb: a limited screen-clear carried on the ship, fired with B. It
@@ -175,6 +190,26 @@ export const BOMB = {
   earnAtCombo: [4, 8],
   /** Clearing a wave with at least this combo arms a bomb too. */
   waveClearCombo: 4,
+};
+
+/** The bubble: a one-hit shield carried on the hull, quite separate from the
+ *  timed shield power-up. Splitters and chargers drop it now and then when
+ *  they die; flying through it wraps the ship in a clear ring that eats the
+ *  next hit that lands — exactly one — and pops. Carrying one already when
+ *  another is collected pays points instead: a spare bubble is salvage too. */
+export const BUBBLE = {
+  /** Chance a dying splitter or charger drops one. */
+  dropChance: 0.22,
+  /** Points paid when a bubble is collected while one is already carried. */
+  heldPoints: 250,
+};
+
+/** Combo ranks: letters for how hot the combo is running, announced as they
+ *  are earned. The combo multiplier is the score engine; the rank is its
+ *  public face — C for warming up, S for a pilot flying at the x8 cap. */
+export const RANK = {
+  /** [letter, combo multiplier at which it is earned], lowest first. */
+  steps: [['C', 2], ['B', 4], ['A', 6], ['S', 8]],
 };
 
 /** Hit-stop: the whole world freezes for this long on the deaths that matter.
@@ -268,6 +303,11 @@ export const PALETTE = {
   bomb: '#ffe95e',
   boss: '#ff3860',
   bossCore: '#ffe3ea',
+  /** The Dreadnought Prime's violet armour: the rematch reads at a glance. */
+  bossPrime: '#b45cff',
+  bossPrimeCore: '#f0e2ff',
+  /** The bubble's ice-blue ring, paler than the ship so the two never blur. */
+  bubble: '#9be8ff',
   shield: '#59ff8a',
   rapid: '#ff9f1c',
   magnet: '#7aa5ff',

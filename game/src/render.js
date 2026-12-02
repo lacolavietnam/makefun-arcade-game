@@ -3,8 +3,9 @@
 // colour. Neon vector shapes with glow, a parallax starfield that answers the ship's
 // movement under drifting nebulae and a rim-lit planet, thruster flames and dash streaks
 // on the ship, shockwave rings from the big deaths, a bomb flash that whites the field
-// out for a breath, a HUD with score, wave, lives, combo pips, the dash drive and the
-// bomb rack, the Dreadnought's health bar while it is on the field, and panels for
+// out for a breath, a HUD with score, wave, lives, combo pips and its letter rank, the
+// dash drive, the bomb rack and the bubble indicator, the Dreadnought's health bar
+// while it is on the field — violet, and named PRIME, on the rematch — and panels for
 // title, pause and game over. Text that holds a number is rebuilt only when the number
 // changes, so a frame allocates nothing.
 
@@ -18,6 +19,9 @@ export const SCREEN_OVER = 'over';
 const PANEL = { width: 800, line: 32 };
 const LIFE_SIZE = 22;
 const LIFE_GAP = 10;
+
+/** The combo rank letters' colours: cool for C, storm-red for S. */
+const RANK_COLORS = { C: '#7aa5ff', B: '#59ff8a', A: '#ff9f1c', S: '#ff4d5e' };
 
 function cachedLabel(prefix) {
   let value = -1;
@@ -233,6 +237,27 @@ export function createRenderer(canvas) {
       context.stroke();
       context.restore();
     }
+    // The bubble, outside everything: a clear ice-blue ring with a bright
+    // highlight arc riding its top, so it reads as a soap bubble with a ship
+    // inside — one hit is all it will ever take, and it looks the part.
+    if (ship.bubble) {
+      context.save();
+      context.globalAlpha = 0.85;
+      context.strokeStyle = PALETTE.bubble;
+      context.lineWidth = 2.5;
+      glow(PALETTE.bubble, 12);
+      context.beginPath();
+      context.arc(ship.x, ship.y, SHIP.radius + 17, 0, Math.PI * 2);
+      context.stroke();
+      context.globalAlpha = 0.95;
+      context.strokeStyle = '#ffffff';
+      context.lineWidth = 3;
+      context.beginPath();
+      const sweep = state.elapsed * 0.9;
+      context.arc(ship.x, ship.y, SHIP.radius + 17, sweep - 2.2, sweep - 1.15);
+      context.stroke();
+      context.restore();
+    }
   }
 
   function drawPod(pod) {
@@ -438,15 +463,21 @@ export function createRenderer(canvas) {
   }
 
   /** The Dreadnought: a wide armoured hull, a rotating segment ring, and an eye
-   *  that watches the ship. Its health bar is drawn with the HUD. */
+   *  that watches the ship. Its health bar is drawn with the HUD. The Prime —
+   *  the wave-10 rematch — wears the same hull in violet, carries its second
+   *  counter-rotating ring from the moment it arrives, and watches with a
+   *  wider eye: the rematch is recognisable before it fires a shot. */
   function drawBoss(state) {
     const boss = state.boss;
+    const hull = boss.prime ? PALETTE.bossPrime : PALETTE.boss;
+    const core = boss.prime ? PALETTE.bossPrimeCore : PALETTE.bossCore;
     context.save();
     context.translate(boss.x, boss.y);
-    glow(PALETTE.boss, 22);
+    glow(hull, 22);
     // Rotating armour segments around the hull — spinning far faster once the
     // Dreadnought has unleashed, and joined by a second, counter-rotating ring.
-    context.strokeStyle = PALETTE.boss;
+    // The Prime wears that second ring from the start: it is its silhouette.
+    context.strokeStyle = hull;
     context.lineWidth = 7;
     const ringSpin = state.elapsed * (boss.phase2 ? 0.95 : 0.35);
     for (let i = 0; i < 6; i += 1) {
@@ -455,7 +486,7 @@ export function createRenderer(canvas) {
       context.arc(0, 0, BOSS.radius + 12, from, from + 0.62);
       context.stroke();
     }
-    if (boss.phase2) {
+    if (boss.phase2 || boss.prime) {
       context.lineWidth = 4;
       for (let i = 0; i < 8; i += 1) {
         const from = -ringSpin * 0.7 + (i / 8) * Math.PI * 2;
@@ -464,8 +495,8 @@ export function createRenderer(canvas) {
         context.stroke();
       }
     }
-    // The hull: a broad hexagon, dark inside, boss-red at the edge.
-    context.fillStyle = '#2a0a16';
+    // The hull: a broad hexagon, dark inside, edged in the boss's own colour.
+    context.fillStyle = boss.prime ? '#1d0a2e' : '#2a0a16';
     context.lineWidth = 3;
     context.beginPath();
     for (let i = 0; i < 6; i += 1) {
@@ -478,7 +509,7 @@ export function createRenderer(canvas) {
     context.closePath();
     context.fill();
     context.stroke();
-    glow(PALETTE.boss, 0);
+    glow(hull, 0);
     if (boss.flash > 0) {
       context.globalAlpha = Math.min(1, boss.flash / 0.06) * 0.55;
       context.fillStyle = '#ffffff';
@@ -494,18 +525,20 @@ export function createRenderer(canvas) {
       context.globalAlpha = 1;
     }
     // Wing guns.
-    context.fillStyle = PALETTE.boss;
+    context.fillStyle = hull;
     context.fillRect(-BOSS.radius - 6, 8, 16, 10);
     context.fillRect(BOSS.radius - 10, 8, 16, 10);
-    // The eye, tracking the ship — wider and angrier once it has unleashed.
+    // The eye, tracking the ship — wider and angrier once it has unleashed,
+    // and wider again on the Prime, which has seen the ship before.
     const look = Math.atan2(state.ship.y - boss.y, state.ship.x - boss.x);
-    context.fillStyle = PALETTE.bossCore;
+    const eyeSize = (boss.phase2 ? 16 : 13) + (boss.prime ? 3 : 0);
+    context.fillStyle = core;
     context.beginPath();
-    context.arc(Math.cos(look) * 9, Math.sin(look) * 7, boss.phase2 ? 16 : 13, 0, Math.PI * 2);
+    context.arc(Math.cos(look) * 9, Math.sin(look) * 7, eyeSize, 0, Math.PI * 2);
     context.fill();
-    context.fillStyle = PALETTE.boss;
+    context.fillStyle = hull;
     context.beginPath();
-    context.arc(Math.cos(look) * 13, Math.sin(look) * 10, boss.phase2 ? 8 : 6, 0, Math.PI * 2);
+    context.arc(Math.cos(look) * 13, Math.sin(look) * 10, eyeSize - 7, 0, Math.PI * 2);
     context.fill();
     context.restore();
   }
@@ -513,9 +546,9 @@ export function createRenderer(canvas) {
   function drawPowerup(powerup, elapsed) {
     const colors = {
       shield: PALETTE.shield, rapid: PALETTE.rapid, magnet: PALETTE.magnet,
-      twin: PALETTE.twin, life: PALETTE.life,
+      twin: PALETTE.twin, life: PALETTE.life, bubble: PALETTE.bubble,
     };
-    const letters = { shield: 'S', rapid: 'R', magnet: 'M', twin: 'T', life: '+' };
+    const letters = { shield: 'S', rapid: 'R', magnet: 'M', twin: 'T', life: '+', bubble: 'O' };
     const color = colors[powerup.type];
     const alpha = powerup.life < 3 ? (Math.floor(elapsed * 6) % 2 === 0 ? 1 : 0.25) : 1;
     context.save();
@@ -664,10 +697,17 @@ export function createRenderer(canvas) {
       );
     }
     text(bestLabel(best), FIELD.width - 24, 48, 18, PALETTE.muted, 'right');
-    // Combo under the score: a draining timer bar, and a pip for each multiplier step.
+    // Combo under the score: a draining timer bar, a pip for each multiplier
+    // step, and the letter rank the combo has earned, in the rank's own colour.
     if (state.combo > 1) {
-      const label = comboLabel(state.combo) + (state.combo >= POD.comboMax ? ' MAX' : '');
-      text(label, FIELD.width / 2, 50, 22, state.combo >= POD.comboMax ? PALETTE.danger : PALETTE.pod, 'center');
+      const ranked = state.rank !== '' ? ` · RANK ${state.rank}` : '';
+      const label = comboLabel(state.combo) + (state.combo >= POD.comboMax ? ' MAX' : '') + ranked;
+      const color = state.rank !== ''
+        ? RANK_COLORS[state.rank]
+        : state.combo >= POD.comboMax ? PALETTE.danger : PALETTE.pod;
+      if (state.rank === 'S') glow(RANK_COLORS.S, 14);
+      text(label, FIELD.width / 2, 50, 22, color, 'center');
+      if (state.rank === 'S') glow(RANK_COLORS.S, 0);
       const barWidth = 120;
       const fraction = Math.max(0, state.comboTimer / POD.comboWindow);
       context.fillStyle = '#2a3040';
@@ -681,16 +721,18 @@ export function createRenderer(canvas) {
         context.fillRect(FIELD.width / 2 - pipsWidth / 2 + index * (pip + 4), 88, pip, 5);
       }
     }
-    // The Dreadnought's health, along the bottom centre, while it is on the field.
+    // The Dreadnought's health, along the bottom centre, while it is on the
+    // field — named and coloured for the Prime on the rematch.
     if (state.boss.active) {
       const barWidth = 460;
       const fraction = Math.max(0, state.boss.hp / state.boss.maxHp);
-      text('DREADNOUGHT', FIELD.width / 2, FIELD.height - 52, 15, PALETTE.boss, 'center');
-      context.fillStyle = '#2a0a16';
+      const barColor = state.boss.prime ? PALETTE.bossPrime : PALETTE.boss;
+      text(state.boss.prime ? 'DREADNOUGHT PRIME' : 'DREADNOUGHT', FIELD.width / 2, FIELD.height - 52, 15, barColor, 'center');
+      context.fillStyle = state.boss.prime ? '#1d0a2e' : '#2a0a16';
       context.fillRect(FIELD.width / 2 - barWidth / 2, FIELD.height - 32, barWidth, 11);
-      context.fillStyle = PALETTE.boss;
+      context.fillStyle = barColor;
       context.fillRect(FIELD.width / 2 - barWidth / 2, FIELD.height - 32, barWidth * fraction, 11);
-      context.strokeStyle = PALETTE.boss;
+      context.strokeStyle = barColor;
       context.lineWidth = 1;
       context.strokeRect(FIELD.width / 2 - barWidth / 2, FIELD.height - 32, barWidth, 11);
     }
@@ -706,6 +748,22 @@ export function createRenderer(canvas) {
       if (timer === null) continue;
       const y = FIELD.height - 30 - slot * 28;
       text(`${timer[0]} ${Math.ceil(timer[1])}s`, 24, y, 18, timer[2], 'left');
+      slot += 1;
+    }
+    // The bubble indicator, under the power-up timers: the word and a ring
+    // glyph while a bubble is carried — one free hit, and the player should
+    // never have to guess whether it is still there.
+    if (state.ship.bubble) {
+      const y = FIELD.height - 30 - slot * 28;
+      text('BUBBLE', 24, y, 18, PALETTE.bubble, 'left');
+      context.save();
+      context.strokeStyle = PALETTE.bubble;
+      context.lineWidth = 2;
+      glow(PALETTE.bubble, 8);
+      context.beginPath();
+      context.arc(112, y + 9, 7, 0, Math.PI * 2);
+      context.stroke();
+      context.restore();
       slot += 1;
     }
     // The dash drive, under the power-up timers: a short bar that refills, and
@@ -747,12 +805,14 @@ export function createRenderer(canvas) {
     }
     // A centre banner for the moments that change the fight — the Dreadnought
     // unleashing above all: big, brief, and gone before it can hide anything.
+    // The Prime's banner runs violet, the rank-S banner storm-red.
     if (state.bannerTimer > 0 && state.banner !== '') {
       const alpha = Math.min(1, state.bannerTimer / 0.5);
+      const color = state.banner.includes('PRIME') ? PALETTE.bossPrime : PALETTE.danger;
       context.save();
       context.globalAlpha = alpha;
-      glow(PALETTE.danger, 16);
-      text(state.banner, FIELD.width / 2, 168, 34, PALETTE.danger, 'center');
+      glow(color, 16);
+      text(state.banner, FIELD.width / 2, 168, 34, color, 'center');
       context.restore();
     }
     // A meteor shower on its way gets its own warning under the score, distinct
@@ -768,8 +828,14 @@ export function createRenderer(canvas) {
     if (state.wavePhase === 'intro') {
       if (state.wave % BOSS.every === 0) {
         const blink = Math.floor(state.elapsed * 3) % 2 === 0;
-        text('WARNING', FIELD.width / 2, 236, 58, blink ? PALETTE.danger : PALETTE.text, 'center');
-        text(`Wave ${state.wave}: the Dreadnought has come for the salvage.`, FIELD.width / 2, 308, 23, PALETTE.muted, 'center');
+        const prime = state.boss.prime;
+        text('WARNING', FIELD.width / 2, 236, 58, blink ? (prime ? PALETTE.bossPrime : PALETTE.danger) : PALETTE.text, 'center');
+        text(
+          prime
+            ? `Wave ${state.wave}: the Dreadnought Prime has come for its revenge.`
+            : `Wave ${state.wave}: the Dreadnought has come for the salvage.`,
+          FIELD.width / 2, 308, 23, PALETTE.muted, 'center',
+        );
       } else {
         text(`WAVE ${state.wave}`, FIELD.width / 2, 250, 54, PALETTE.text, 'center');
         text(state.wave === 1 ? 'Salvage the pods. Dodge the rocks.' : 'It gets faster from here.', FIELD.width / 2, 316, 22, PALETTE.muted, 'center');
@@ -829,11 +895,11 @@ export function createRenderer(canvas) {
 
   const TITLE_LINES = [
     'Pilot a salvage ship through the debris field.',
-    'Chain cargo pods into a combo up to x8 — kills keep it alive.',
+    'Chain cargo pods into a combo up to x8 and climb the ranks: C · B · A · S.',
     'Combo milestones arm a bomb: B clears everything hostile around you.',
     'Hunters, weavers, chargers — and splitters that burst into twin minis.',
-    'Every 5th wave the Dreadnought; at half hull it unleashes its brood.',
-    'Power-ups: S shield · R rapid · M magnet · T twin cannon · + extra ship.',
+    'Every 5th wave a Dreadnought; wave 10 brings the violet Prime rematch.',
+    'Power-ups: S shield · O bubble (one free hit) · R rapid · M magnet · T twin · + ship.',
     'Move: WASD · Aim: mouse · Fire: click/Space · Dash: Shift · Bomb: B · P pause',
     '',
   ];

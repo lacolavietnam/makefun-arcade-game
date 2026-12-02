@@ -1,4 +1,4 @@
-// The screenshot scenes behind ?shot=start|play|action|end|boss2|shower|bomb|late.
+// The screenshot scenes behind ?shot=start|play|action|end|boss2|shower|bomb|late|prime.
 // Each one plays the real rules forward from a fresh world for a fixed number of
 // steps, steered by a simple autopilot (chase the nearest cargo pod, keep clear of
 // asteroids, shoot at the nearest hazard), so the frame is what a short game really
@@ -9,6 +9,9 @@
 // Dreadnought down to its unleashing and catches the brood mid-burst, shower dashes
 // through a meteor stream, bomb catches the detonation's flash and rings a breath
 // after they fire, and late opens a dense ninth wave with splitters on the field.
+// The v5 cover is prime: the wave-10 rematch, the violet Dreadnought Prime worn
+// down to its own unleashing — splitters riding out with the weavers — caught
+// mid-burst; and late's pilot flies the dense ninth wave with a bubble up.
 // Staged pilots are topped back up to a full set of ships when hit — a screenshot
 // of a game-over panel over the moment it was staged for would be a poor trade.
 import { BOMB, FIELD, LIVES, SHIP, STEP } from './config.js';
@@ -182,6 +185,30 @@ function stageBoss2(world) {
   return { screen: SCREEN_PLAY, best: state.score };
 }
 
+/** The rematch, and the cover: wave 10, the Dreadnought Prime. The pilot
+ *  fights honestly for a stretch; if the Prime is still above half hull after
+ *  that, staging wears it to the line so the frame catches the violet hull
+ *  mid-unleash — its mixed brood of weavers and splitters just shed, the
+ *  denser radial pattern on the field, and the PRIME health bar below. */
+function stagePrime(world) {
+  openWave(world, 10);
+  const state = world.state;
+  let unleashedAt = -1;
+  for (let index = 0; index < 150 / STEP; index += 1) {
+    const t = index * STEP;
+    if (state.boss.active && !state.boss.phase2 && state.boss.phase2Warn <= 0
+      && t > 8 && state.boss.hp > state.boss.maxHp * 0.5) {
+      state.boss.hp = Math.ceil(state.boss.maxHp * 0.5);
+    }
+    world.step(STEP, autopilot(state, HORIZON_ACTION, false), false);
+    if (state.lives < LIVES) state.lives = LIVES;
+    if (state.boss.phase2 && unleashedAt < 0) unleashedAt = t;
+    if (unleashedAt >= 0 && t - unleashedAt > 1.15) break;
+    if (!state.boss.active && unleashedAt < 0) break;
+  }
+  return { screen: SCREEN_PLAY, best: state.score };
+}
+
 /** A dash through the rain: wave 3 with the shower called in early; once the
  *  rocks are falling thick, the pilot dashes across the stream and the frame
  *  catches the streaks crossing it. */
@@ -240,26 +267,31 @@ function stageBomb(world) {
 }
 
 /** The late field: wave 9 at full density — splitters, chargers, weavers and a
- *  sky of rock — played honestly for a few seconds. (Not longer: the autopilot
- *  aims at the nearest hazard, and given time it thins the drones out of the
- *  very frame they were staged for.) */
+ *  sky of rock — played honestly for a few seconds, with a bubble on the hull:
+ *  the pilot is staged as having picked one up off a splitter, and if the field
+ *  pops it before the frame, staging hands it back — the ring is part of the
+ *  scene. (Not longer: the autopilot aims at the nearest hazard, and given
+ *  time it thins the drones out of the very frame they were staged for.) */
 function stageLate(world) {
   openWave(world, 9);
   const state = world.state;
+  state.ship.bubble = true;
   for (let index = 0; index < 9.5 / STEP; index += 1) {
     world.step(STEP, autopilot(state, HORIZON_PLAY, true), false);
     if (state.lives < LIVES) state.lives = LIVES;
   }
+  if (!state.ship.bubble) state.ship.bubble = true;
   return { screen: SCREEN_PLAY, best: state.score };
 }
 
 /**
- * Set `world` to the named scene (start, play, action, end, boss2, shower, bomb
- * or late; any other name is start) and return the screen to draw over it and
- * the best score to show.
+ * Set `world` to the named scene (start, play, action, end, boss2, shower, bomb,
+ * late or prime; any other name is start) and return the screen to draw over it
+ * and the best score to show.
  */
 export function stageShot(name, world) {
   world.reset();
+  if (name === 'prime') return stagePrime(world);
   if (name === 'boss2') return stageBoss2(world);
   if (name === 'shower') return stageShower(world);
   if (name === 'bomb') return stageBomb(world);

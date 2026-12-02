@@ -173,6 +173,22 @@ export function createAudio() {
       noise(0.3, 0.45, 700);
       blip('sawtooth', 200, 50, 0.3, 0.35);
     },
+    /** The bubble popping: a bright glassy pop, unmistakably not a hull hit —
+     *  the sound itself says the ship is fine and the ring is gone. */
+    bubblePop() {
+      blip('sine', 1180, 340, 0.14, 0.26);
+      noise(0.08, 0.14, 3200);
+      blip('sine', 1760, 1760, 0.06, 0.1, 0.02);
+    },
+    /** A rank earned: a rising figure pitched by the letter — S gets the full
+     *  climb, C just the first step. */
+    rankUp(rank) {
+      const steps = { C: 1, B: 2, A: 3, S: 4 }[rank] ?? 1;
+      const notes = [523, 659, 784, 1046];
+      for (let i = 0; i < steps; i += 1) {
+        blip('triangle', notes[i], notes[i], 0.11, 0.2, i * 0.07);
+      }
+    },
     powerup() {
       blip('sine', 440, 440, 0.1, 0.2);
       blip('sine', 554, 554, 0.1, 0.2, 0.08);
