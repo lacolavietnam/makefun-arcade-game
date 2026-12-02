@@ -8,8 +8,9 @@
 import { BEST_KEY, FIELD, STEP } from './config.js';
 import { createRandom } from './random.js';
 import {
-  createWorld, EVENT_BOSS, EVENT_BOSS_DOWN, EVENT_DASH, EVENT_EXPLODE, EVENT_GRAZE, EVENT_HIT,
-  EVENT_LIFE, EVENT_OVER, EVENT_PICKUP, EVENT_POWERUP, EVENT_SHOOT, EVENT_SHOWER, EVENT_WAVE,
+  createWorld, EVENT_BOMB, EVENT_BOMB_GAIN, EVENT_BOSS, EVENT_BOSS_DOWN, EVENT_BOSS_PHASE, EVENT_DASH,
+  EVENT_EXPLODE, EVENT_GRAZE, EVENT_HIT, EVENT_LIFE, EVENT_OVER, EVENT_PICKUP, EVENT_POWERUP,
+  EVENT_SHOOT, EVENT_SHOWER, EVENT_WAVE,
 } from './world.js';
 import { ACTION_CONFIRM, ACTION_MUTE, ACTION_PAUSE, createInput } from './input.js';
 import { createAudio } from './audio.js';
@@ -106,6 +107,15 @@ function runGame() {
       audio.bossDown();
       announce('Dreadnought down.');
     }
+    if (events & EVENT_BOSS_PHASE) {
+      audio.bossAlarm();
+      announce('The Dreadnought unleashes its brood.');
+    }
+    if (events & EVENT_BOMB) audio.bomb();
+    if (events & EVENT_BOMB_GAIN) {
+      audio.bombGain();
+      announce(`Bomb armed. ${world.state.bombs} in the rack.`);
+    }
     if (events & EVENT_GRAZE) audio.graze();
     if (events & EVENT_DASH) audio.dash();
     if (events & EVENT_SHOWER) {
@@ -132,6 +142,7 @@ function runGame() {
       mx: move.x, my: move.y,
       fire: input.firing(),
       dash: input.dash(),
+      bomb: input.bomb(),
       ax: aim.x, ay: aim.y,
     };
   }
@@ -175,7 +186,7 @@ function runGame() {
 
   function step() {
     if (screen === SCREEN_TITLE) {
-      world.step(STEP, { mx: 0, my: 0, fire: false, dash: false, ax: 640, ay: 200 }, true);
+      world.step(STEP, { mx: 0, my: 0, fire: false, dash: false, bomb: false, ax: 640, ay: 200 }, true);
       return;
     }
     const events = world.step(STEP, controlFromInput(), false);

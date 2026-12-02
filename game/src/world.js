@@ -1,14 +1,18 @@
 // The game's rules and state, with no drawing and no browser in it: the salvage ship,
-// its bullets, drifting cargo pods, splitting asteroids, three kinds of hunter drone,
+// its bullets, drifting cargo pods, splitting asteroids, five kinds of hunter drone,
 // the Dreadnought that owns every fifth wave, power-ups, particles, waves, the combo
 // multiplier and the score. The ship can dash — a short, untouchable burst of thrust —
-// and long waves are interrupted by meteor showers, small rocks raining from the top
-// of the field. step() advances one fixed step and returns what happened as bit flags,
-// so the caller can react (sound, shake, screens) without the world knowing about
-// them. Nothing here allocates after createWorld returns.
+// and carries a limited bomb that clears everything hostile around it, earned by
+// combo milestones and clean wave clears. The Dreadnought, at half hull, warns and
+// then unleashes a brood of weavers and denser fire. Long waves are interrupted by
+// meteor showers, small rocks raining from the top of the field, and the deaths that
+// matter freeze the world for a breath (hit-stop). step() advances one fixed step
+// and returns what happened as bit flags, so the caller can react (sound, shake,
+// screens) without the world knowing about them. Nothing here allocates after
+// createWorld returns.
 
 import {
-  ASTEROID, BOSS, BULLET, COMBO, DASH, DRONE, FIELD, LIVES, LIVES_MAX, METEOR, POD, POOL, POWERUP, SHIP, WAVE,
+  ASTEROID, BOMB, BOSS, BULLET, COMBO, DASH, DRONE, FIELD, HITSTOP, LIVES, LIVES_MAX, METEOR, POD, POOL, POWERUP, SHIP, WAVE,
 } from './config.js';
 import { randomAngle, randomRange } from './random.js';
 
@@ -25,10 +29,22 @@ export const EVENT_GRAZE = 512;
 export const EVENT_LIFE = 1024;
 export const EVENT_DASH = 2048;
 export const EVENT_SHOWER = 4096;
+export const EVENT_BOMB = 8192;
+export const EVENT_BOMB_GAIN = 16384;
+export const EVENT_BOSS_PHASE = 32768;
 
 /** The burst colour each power-up kind leaves behind, matching render.js's palette. */
 const POWERUP_COLORS = {
   shield: '#59ff8a', rapid: '#ff9f1c', magnet: '#7aa5ff', twin: '#c792ff', life: '#ff6b9d',
+};
+
+/** The burst colours each drone kind dies in, matching render.js's palette. */
+const DRONE_COLORS = {
+  hunter: ['#ff3df0', '#ffd7fb'],
+  weaver: ['#2dffb2', '#d9ffee'],
+  charger: ['#ffb03a', '#fff0d6'],
+  splitter: ['#ff7a29', '#fff1de'],
+  mini: ['#ffa25e', '#fff6ea'],
 };
 
 function circleHit(ax, ay, ar, bx, by, br) {
@@ -61,6 +77,8 @@ export function createWorld(random) {
   };
   /** Whether the dash trigger was held last step: the dash fires on the press edge. */
   let dashHeld = false;
+  /** The same edge-watch for the bomb key: one press, one bomb, however long it is held. */
+  let bombHeld = false;
   const bullets = makePool(POOL.bullets, () => ({ active: false, x: 0, y: 0, vx: 0, vy: 0, life: 0 }));
   const enemyBullets = makePool(POOL.enemyBullets, () => ({
     active: false, x: 0, y: 0, vx: 0, vy: 0, life: 0, grazed: false,
@@ -68,11 +86,11 @@ export function createWorld(random) {
   const pods = makePool(POOL.pods, () => ({ active: false, x: 0, y: 0, vx: 0, vy: 0, angle: 0, spin: 0 }));
   const asteroids = makePool(POOL.asteroids, () => ({
     active: false, x: 0, y: 0, vx: 0, vy: 0, angle: 0, spin: 0, radius: 0, hp: 0, size: 'big',
-    flash: 0, grazed: false,
+    flash: 0, grazed: false, marked: false,
   }));
   const drones = makePool(POOL.drones, () => ({
     active: false, x: 0, y: 0, vx: 0, vy: 0, hp: 0, fireTimer: 0, angle: 0,
-    kind: 'hunter', radius: 18, phase: 0, flash: 0,
+    kind: 'hunter', radius: 18, phase: 0, flash: 0, marked: false,
     mode: 'stalk', modeTimer: 0, cooldown: 0, dashX: 0, dashY: 0,
   }));
   const powerups = makePool(POOL.powerups, () => ({ active: false, x: 0, y: 0, vx: 0, vy: 0, type: 'shield', life: 0 }));
@@ -85,10 +103,13 @@ export function createWorld(random) {
   const rings = makePool(POOL.rings, () => ({
     active: false, x: 0, y: 0, radius: 0, speed: 0, life: 0, maxLife: 1, width: 3, color: '#ffffff',
   }));
-  /** The Dreadnought: one capital ship, not a pool — there is never more than one. */
+  /** The Dreadnought: one capital ship, not a pool — there is never more than one.
+   *  `phase2` is its unleashed state; `phase2Warn` is the telegraphed pause before
+   *  it begins, while the hull flashes and it holds its fire. */
   const boss = {
     active: false, x: 0, y: 0, vx: 0, hp: 0, maxHp: 1, phase: 'enter',
     fireTimer: 0, attackFlip: false, spin: 0, flash: 0, announced: false,
+    phase2: false, phase2Warn: 0,
   };
 
   const state = {
@@ -96,6 +117,9 @@ export function createWorld(random) {
     score: 0, combo: 1, comboTimer: 0, lives: LIVES, wave: 1,
     wavePhase: 'intro', waveTimer: WAVE.introSeconds, elapsed: 0,
     podTimer: POD.spawnInterval, shake: 0, kills: 0, grazes: 0, flashRed: 0,
+    // The bomb stock, the hit-stop freeze still to run, the white flash a bomb
+    // leaves on the screen, and a centre banner (the Dreadnought's unleashing).
+    bombs: BOMB.startStock, hitStop: 0, flashWhite: 0, banner: '', bannerTimer: 0,
     // Meteor showers: time until the next one can arrive, the warning still to
     // run, the stream still to fall, and the drop timer inside the stream.
     showerTimer: METEOR.firstAt, showerWarn: 0, showerSpawn: 0, showerDrop: 0,
@@ -119,6 +143,7 @@ export function createWorld(random) {
     ship.dashDirY = -1;
     ship.grace = 0;
     dashHeld = false;
+    bombHeld = false;
     for (const list of [bullets, enemyBullets, pods, asteroids, drones, powerups, particles, rings]) {
       for (const item of list) item.active = false;
     }
@@ -136,6 +161,11 @@ export function createWorld(random) {
     state.kills = 0;
     state.grazes = 0;
     state.flashRed = 0;
+    state.bombs = BOMB.startStock;
+    state.hitStop = 0;
+    state.flashWhite = 0;
+    state.banner = '';
+    state.bannerTimer = 0;
     state.showerTimer = METEOR.firstAt;
     state.showerWarn = 0;
     state.showerSpawn = 0;
@@ -220,6 +250,7 @@ export function createWorld(random) {
     rock.spin = randomRange(random, -ASTEROID.spin, ASTEROID.spin);
     rock.flash = 0;
     rock.grazed = false;
+    rock.marked = false;
   }
 
   /** One shower rock: a small asteroid dropped over the top edge, falling fast
@@ -240,6 +271,7 @@ export function createWorld(random) {
     rock.spin = randomRange(random, -ASTEROID.spin, ASTEROID.spin);
     rock.flash = 0;
     rock.grazed = false;
+    rock.marked = false;
   }
 
   function spawnDrone(kind) {
@@ -264,6 +296,34 @@ export function createWorld(random) {
     drone.cooldown = randomRange(random, 0.5, 1.5);
     drone.dashX = 0;
     drone.dashY = 0;
+    drone.marked = false;
+  }
+
+  /** A mini, born where a splitter died: shoved outward from the pod's heart, then
+   *  it turns and runs the ship down. No pool slot free, no mini — the burst just
+   *  burns a little brighter in the parent's death burst. */
+  function spawnMini(x, y, angle) {
+    const mini = free(drones);
+    if (mini === null) return;
+    const spec = DRONE.mini;
+    mini.active = true;
+    mini.kind = 'mini';
+    mini.radius = spec.radius;
+    mini.x = x;
+    mini.y = y;
+    mini.vx = Math.cos(angle) * spec.bornSpeed;
+    mini.vy = Math.sin(angle) * spec.bornSpeed;
+    mini.hp = spec.hp;
+    mini.fireTimer = 0;
+    mini.angle = angle;
+    mini.phase = randomAngle(random);
+    mini.flash = 0;
+    mini.mode = 'stalk';
+    mini.modeTimer = 0;
+    mini.cooldown = 0;
+    mini.dashX = 0;
+    mini.dashY = 0;
+    mini.marked = false;
   }
 
   function spawnBoss(wave) {
@@ -279,6 +339,8 @@ export function createWorld(random) {
     boss.spin = randomAngle(random);
     boss.flash = 0;
     boss.announced = false;
+    boss.phase2 = false;
+    boss.phase2Warn = 0;
   }
 
   function startWave(number) {
@@ -294,13 +356,16 @@ export function createWorld(random) {
     }
     let droneCount = number < 2 ? 0 : Math.min(WAVE.dronesMax, WAVE.dronesBase + WAVE.dronesPerWave * (number - 1));
     if (bossWave) droneCount = Math.floor(droneCount / 2);
-    // The mix hardens as the waves climb: weavers join at wave 3, chargers at wave 4.
-    const chargers = number >= 4 ? Math.min(2, Math.floor(droneCount / 2)) : 0;
-    const weavers = number >= 3 ? Math.floor((droneCount - chargers) / 2) : 0;
-    const hunters = droneCount - chargers - weavers;
+    // The mix hardens as the waves climb: weavers join at wave 3, chargers at
+    // wave 4, and splitters — the brood pods — at wave 6.
+    const splitters = number >= 6 ? Math.min(2, Math.max(1, Math.floor(droneCount / 3))) : 0;
+    const chargers = number >= 4 ? Math.min(2, Math.floor((droneCount - splitters) / 2)) : 0;
+    const weavers = number >= 3 ? Math.floor((droneCount - splitters - chargers) / 2) : 0;
+    const hunters = droneCount - splitters - chargers - weavers;
     for (let index = 0; index < hunters; index += 1) spawnDrone('hunter');
     for (let index = 0; index < weavers; index += 1) spawnDrone('weaver');
     for (let index = 0; index < chargers; index += 1) spawnDrone('charger');
+    for (let index = 0; index < splitters; index += 1) spawnDrone('splitter');
     if (bossWave) spawnBoss(number);
   }
 
@@ -349,6 +414,15 @@ export function createWorld(random) {
     }
   }
 
+  /** Arm a bomb, if the rack has room: the reward for combo milestones and for
+   *  clearing a wave with the combo still high. Returns the events, with the
+   *  gain flagged so the caller can sing about it. */
+  function grantBomb(events) {
+    if (state.bombs >= BOMB.maxStock) return events;
+    state.bombs += 1;
+    return events | EVENT_BOMB_GAIN;
+  }
+
   /** A near miss: paid once per hazard, and it hands back half the combo window. */
   function graze(events) {
     state.grazes += 1;
@@ -366,7 +440,11 @@ export function createWorld(random) {
     feedCombo();
     burst(rock.x, rock.y, '#b8a6c9', rock.size === 'big' ? 22 : 12, 240, 3);
     burst(rock.x, rock.y, '#ff9f1c', 8, 160, 2);
-    if (rock.size === 'big') spawnRing(rock.x, rock.y, '#b8a6c9', 95, 3, 0.45);
+    burst(rock.x, rock.y, '#ffffff', rock.size === 'big' ? 6 : 3, 430, 2);
+    if (rock.size === 'big') {
+      spawnRing(rock.x, rock.y, '#b8a6c9', 95, 3, 0.45);
+      state.hitStop = Math.max(state.hitStop, HITSTOP.bigRock);
+    }
     if (rock.size === 'big') {
       spawnAsteroid('medium', rock.x, rock.y);
       spawnAsteroid('medium', rock.x, rock.y);
@@ -383,9 +461,23 @@ export function createWorld(random) {
     state.kills += 1;
     state.score += DRONE[drone.kind].points * state.combo;
     feedCombo();
-    burst(drone.x, drone.y, '#ff3df0', 24, 280, 3);
-    burst(drone.x, drone.y, '#ffd7fb', 10, 180, 2);
-    spawnRing(drone.x, drone.y, '#ff3df0', 72, 3, 0.4);
+    const colors = DRONE_COLORS[drone.kind];
+    burst(drone.x, drone.y, colors[0], 24, 280, 3);
+    burst(drone.x, drone.y, colors[1], 10, 180, 2);
+    burst(drone.x, drone.y, '#ffffff', 6, 430, 2);
+    spawnRing(drone.x, drone.y, colors[0], 72, 3, 0.4);
+    state.hitStop = Math.max(
+      state.hitStop,
+      drone.kind === 'splitter' ? HITSTOP.splitter : HITSTOP.drone,
+    );
+    // The brood pod's death is a beginning, not an end: two minis burst out of
+    // the wreck, shoved apart, and turn straight for the ship.
+    if (drone.kind === 'splitter') {
+      const base = randomAngle(random);
+      for (let index = 0; index < DRONE.splitter.minis; index += 1) {
+        spawnMini(drone.x, drone.y, base + (index / DRONE.splitter.minis) * Math.PI * 2);
+      }
+    }
     maybeDrop(drone.x, drone.y);
     return events | EVENT_EXPLODE;
   }
@@ -396,6 +488,7 @@ export function createWorld(random) {
     state.score += BOSS.points * state.combo;
     feedCombo();
     state.shake = 16;
+    state.hitStop = Math.max(state.hitStop, HITSTOP.bossDown);
     burst(boss.x, boss.y, '#ff3860', 42, 340, 4);
     burst(boss.x, boss.y, '#ffe3ea', 22, 240, 3);
     burst(boss.x, boss.y, '#ff9f1c', 18, 200, 3);
@@ -405,6 +498,50 @@ export function createWorld(random) {
     spawnPowerup(boss.x - 30, boss.y);
     spawnPowerup(boss.x + 30, boss.y);
     return events | EVENT_EXPLODE | EVENT_BOSS_DOWN;
+  }
+
+  /** The bomb goes off. Everything hostile within reach of the ship that was
+   *  there at the flash is marked first, then destroyed — marking first is what
+   *  lets what the dying things split or shed (medium rocks, a splitter's minis)
+   *  survive their parent's blast: they were not there when it went off. Every
+   *  enemy shot on the field is wiped, wherever it is, and the Dreadnought, if
+   *  it is in reach, takes a solid bite of damage. */
+  function detonateBomb(events) {
+    state.bombs -= 1;
+    const cx = ship.x;
+    const cy = ship.y;
+    for (const rock of asteroids) {
+      if (rock.active && distance(rock.x, rock.y, cx, cy) <= BOMB.radius + rock.radius) rock.marked = true;
+    }
+    for (const drone of drones) {
+      if (drone.active && distance(drone.x, drone.y, cx, cy) <= BOMB.radius + drone.radius) drone.marked = true;
+    }
+    for (const rock of asteroids) {
+      if (!rock.marked) continue;
+      rock.marked = false;
+      if (rock.active) events = destroyAsteroid(rock, events);
+    }
+    for (const drone of drones) {
+      if (!drone.marked) continue;
+      drone.marked = false;
+      if (drone.active) events = destroyDrone(drone, events);
+    }
+    for (const shot of enemyBullets) shot.active = false;
+    if (boss.active && distance(boss.x, boss.y, cx, cy) <= BOMB.radius + BOSS.radius) {
+      boss.hp -= BOMB.bossDamage;
+      boss.flash = 0.09;
+      burst(boss.x, boss.y, '#ffe95e', 16, 260, 3);
+      if (boss.hp <= 0) events = destroyBoss(events);
+    }
+    spawnRing(cx, cy, '#ffffff', BOMB.radius, 6, 0.6);
+    spawnRing(cx, cy, '#ffe95e', BOMB.radius * 0.68, 4, 0.48);
+    burst(cx, cy, '#ffffff', 38, 430, 3);
+    burst(cx, cy, '#ffe95e', 26, 320, 3);
+    burst(cx, cy, '#8ff7ff', 18, 240, 2);
+    state.shake = 18;
+    state.flashWhite = 0.35;
+    state.hitStop = Math.max(state.hitStop, HITSTOP.bomb);
+    return events | EVENT_BOMB;
   }
 
   /** The ship takes a hit: shield eats it, otherwise a life is lost. Returns new events.
@@ -463,16 +600,24 @@ export function createWorld(random) {
   }
 
   /**
-   * One fixed step. `control` is { mx, my, fire, dash, ax, ay }: the steering
-   * vector, whether the trigger is held, whether the dash key is held, and the
-   * aim point in field coordinates. With `harmless` set (the title screen's
-   * backdrop) things drift but nothing touches the ship and nothing scores.
+   * One fixed step. `control` is { mx, my, fire, dash, bomb, ax, ay }: the
+   * steering vector, whether the trigger is held, whether the dash and bomb
+   * keys are held, and the aim point in field coordinates. With `harmless` set
+   * (the title screen's backdrop) things drift but nothing touches the ship
+   * and nothing scores. While hit-stop runs, the world stands still: the step
+   * is spent, nothing moves, and the freeze itself is what is felt.
    */
   function step(dt, control, harmless) {
     let events = 0;
+    if (state.hitStop > 0) {
+      state.hitStop = Math.max(0, state.hitStop - dt);
+      return 0;
+    }
     state.elapsed += dt;
     if (state.shake > 0) state.shake = Math.max(0, state.shake - dt * 30);
     if (state.flashRed > 0) state.flashRed = Math.max(0, state.flashRed - dt);
+    if (state.flashWhite > 0) state.flashWhite = Math.max(0, state.flashWhite - dt * 1.6);
+    if (state.bannerTimer > 0) state.bannerTimer = Math.max(0, state.bannerTimer - dt);
     if (state.comboTimer > 0) {
       state.comboTimer -= dt;
       if (state.comboTimer <= 0) state.combo = 1;
@@ -514,6 +659,13 @@ export function createWorld(random) {
         }
       }
       dashHeld = dashPressed;
+
+      // The bomb: one press edge, one detonation, and only with a bomb racked.
+      const bombPressed = control.bomb === true;
+      if (bombPressed && !bombHeld && state.bombs > 0) {
+        events = detonateBomb(events);
+      }
+      bombHeld = bombPressed;
 
       if (ship.dashTime > 0) {
         // Mid-burst: the dash is the velocity, nothing steers, and sparks pour
@@ -589,6 +741,8 @@ export function createWorld(random) {
           state.wavePhase = 'clear';
           state.waveTimer = WAVE.clearSeconds;
           events |= EVENT_WAVE;
+          // A wave cleared with the combo still burning arms a bomb.
+          if (state.combo >= BOMB.waveClearCombo) events = grantBomb(events);
         }
       } else if (state.wavePhase === 'clear') {
         state.waveTimer -= dt;
@@ -653,6 +807,8 @@ export function createWorld(random) {
         state.comboTimer = POD.comboWindow;
         burst(pod.x, pod.y, '#ffd23d', 14, 200, 2);
         events |= EVENT_PICKUP;
+        // Climbing onto a combo milestone arms a bomb.
+        if (BOMB.earnAtCombo.includes(state.combo)) events = grantBomb(events);
       }
     }
 
@@ -690,7 +846,13 @@ export function createWorld(random) {
       let wantX = 0;
       let wantY = 0;
       let topSpeed = speed;
-      if (drone.kind === 'charger') {
+      if (drone.kind === 'mini') {
+        // Minis do one thing: run the ship down, full speed, no standoff, no shots.
+        wantX = dx / dist;
+        wantY = dy / dist;
+        drone.vx += wantX * speed * 3.2 * dt;
+        drone.vy += wantY * speed * 3.2 * dt;
+      } else if (drone.kind === 'charger') {
         // Stalk, flash a warning, then dash in a straight line at the ship.
         if (drone.cooldown > 0) drone.cooldown -= dt;
         if (drone.mode === 'stalk') {
@@ -746,7 +908,7 @@ export function createWorld(random) {
       drone.y = Math.min(FIELD.height - 20, Math.max(20, drone.y + drone.vy * dt));
       drone.angle = Math.atan2(dy, dx);
       if (!harmless) {
-        if (drone.kind !== 'charger') {
+        if (drone.kind === 'hunter' || drone.kind === 'weaver') {
           drone.fireTimer -= dt;
           if (drone.fireTimer <= 0 && dist < 620) {
             fireEnemyShot(
@@ -779,24 +941,46 @@ export function createWorld(random) {
         boss.vx = Math.sin(state.elapsed * 0.45) * BOSS.strafeSpeed;
         boss.x = Math.min(FIELD.width - 150, Math.max(150, boss.x + boss.vx * dt));
         if (!harmless) {
-          boss.fireTimer -= dt;
-          if (boss.fireTimer <= 0) {
-            boss.attackFlip = !boss.attackFlip;
-            if (boss.attackFlip) {
-              for (let index = 0; index < BOSS.burstCount; index += 1) {
-                const angle = boss.spin + (index / BOSS.burstCount) * Math.PI * 2;
-                fireEnemyShot(boss.x, boss.y + 20, angle, BOSS.bulletSpeed);
-              }
-              boss.spin += 0.42;
-            } else {
-              const aim = Math.atan2(ship.y - boss.y, ship.x - boss.x);
-              for (const offset of [-0.22, 0, 0.22]) {
-                fireEnemyShot(boss.x, boss.y + 30, aim + offset, BOSS.bulletSpeed * 1.15);
-              }
+          // Phase two begins with a telegraph: at half hull the Dreadnought
+          // holds its fire for a full second while the hull flashes (render.js
+          // draws the warning), then unleashes — a flight of weavers sheds from
+          // the hull and the radial bursts grow denser and faster.
+          if (!boss.phase2 && boss.phase2Warn <= 0 && boss.hp <= boss.maxHp * BOSS.phase2Below) {
+            boss.phase2Warn = BOSS.phase2WarnSeconds;
+          }
+          if (boss.phase2Warn > 0) {
+            boss.phase2Warn -= dt;
+            if (boss.phase2Warn <= 0) {
+              boss.phase2 = true;
+              for (let index = 0; index < BOSS.phase2Weavers; index += 1) spawnDrone('weaver');
+              spawnRing(boss.x, boss.y, '#ff3860', 170, 5, 0.6);
+              burst(boss.x, boss.y, '#ff3860', 30, 300, 3);
+              state.banner = 'THE DREADNOUGHT UNLEASHES ITS BROOD';
+              state.bannerTimer = 2.4;
+              state.shake = Math.max(state.shake, 8);
+              events |= EVENT_BOSS_PHASE;
             }
-            boss.fireTimer = boss.hp <= boss.maxHp * BOSS.enrageBelow
-              ? BOSS.enrageFireInterval
-              : BOSS.fireInterval;
+          } else {
+            boss.fireTimer -= dt;
+            if (boss.fireTimer <= 0) {
+              boss.attackFlip = !boss.attackFlip;
+              if (boss.attackFlip) {
+                const count = boss.phase2 ? BOSS.phase2BurstCount : BOSS.burstCount;
+                for (let index = 0; index < count; index += 1) {
+                  const angle = boss.spin + (index / count) * Math.PI * 2;
+                  fireEnemyShot(boss.x, boss.y + 20, angle, BOSS.bulletSpeed);
+                }
+                boss.spin += boss.phase2 ? 0.3 : 0.42;
+              } else {
+                const aim = Math.atan2(ship.y - boss.y, ship.x - boss.x);
+                for (const offset of [-0.22, 0, 0.22]) {
+                  fireEnemyShot(boss.x, boss.y + 30, aim + offset, BOSS.bulletSpeed * 1.15);
+                }
+              }
+              boss.fireTimer = boss.hp <= boss.maxHp * BOSS.enrageBelow
+                ? BOSS.enrageFireInterval
+                : boss.phase2 ? BOSS.phase2FireInterval : BOSS.fireInterval;
+            }
           }
           if (circleHit(boss.x, boss.y, BOSS.radius * 0.9, ship.x, ship.y, SHIP.radius)) {
             events = damageShip(events);

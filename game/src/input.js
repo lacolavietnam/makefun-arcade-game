@@ -15,6 +15,7 @@ const CONFIRM = new Set(['Space', 'Enter']);
 const PAUSE = new Set(['KeyP', 'Escape']);
 const MUTE = new Set(['KeyM']);
 const DASH_KEYS = new Set(['ShiftLeft', 'ShiftRight']);
+const BOMB_KEYS = new Set(['KeyB', 'KeyX']);
 
 export function createInput(canvas) {
   const keys = new Set();
@@ -25,7 +26,7 @@ export function createInput(canvas) {
   let clicked = null;
 
   window.addEventListener('keydown', (event) => {
-    if (UP.has(event.code) || DOWN.has(event.code) || LEFT.has(event.code) || RIGHT.has(event.code) || DASH_KEYS.has(event.code)) {
+    if (UP.has(event.code) || DOWN.has(event.code) || LEFT.has(event.code) || RIGHT.has(event.code) || DASH_KEYS.has(event.code) || BOMB_KEYS.has(event.code)) {
       keys.add(event.code);
     } else if (CONFIRM.has(event.code)) {
       if (!event.repeat) actions |= ACTION_CONFIRM;
@@ -81,6 +82,11 @@ export function createInput(canvas) {
      *  for the press edge, so holding Shift does not re-dash on its own. */
     dash() {
       return keys.has('ShiftLeft') || keys.has('ShiftRight');
+    },
+    /** True while B (or X) is held: the bomb trigger, edge-watched by the world
+     *  exactly like the dash, so one press spends exactly one bomb. */
+    bomb() {
+      return keys.has('KeyB') || keys.has('KeyX');
     },
     /** The mouse position in canvas (CSS) pixels. */
     mouse() {

@@ -158,6 +158,17 @@ export function createAudio() {
       noise(big ? 0.5 : 0.28, big ? 0.5 : 0.32, big ? 900 : 1400);
       blip('sawtooth', big ? 160 : 220, 40, big ? 0.45 : 0.25, 0.3);
     },
+    /** The bomb: a deep sub thump under a long wash of noise — the field clearing. */
+    bomb() {
+      noise(0.7, 0.55, 500);
+      blip('sine', 120, 28, 0.65, 0.55);
+      blip('sawtooth', 90, 30, 0.5, 0.3, 0.02);
+    },
+    /** A bomb armed: a short rising two-note, distinct from the power-up jingle. */
+    bombGain() {
+      blip('triangle', 392, 392, 0.09, 0.2);
+      blip('triangle', 587, 784, 0.16, 0.2, 0.08);
+    },
     hit() {
       noise(0.3, 0.45, 700);
       blip('sawtooth', 200, 50, 0.3, 0.35);

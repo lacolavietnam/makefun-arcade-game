@@ -86,10 +86,13 @@ export const ASTEROID = {
   spin: 1.6,
 };
 
-/** Enemy drones, three kinds with three tempers.
+/** Enemy drones, five kinds with five tempers.
  *  Hunters (from wave 2) close to stand-off range, strafe and fire aimed shots.
  *  Weavers (from wave 3) are fast and fragile, sliding side to side as they come.
- *  Chargers (from wave 4) stalk slowly, flash a warning, then dash straight at the ship. */
+ *  Chargers (from wave 4) stalk slowly, flash a warning, then dash straight at the ship.
+ *  Splitters (from wave 6) are fat, slow brood pods that never shoot — killing one
+ *  is not the end of it: the pod bursts into two minis, fast little darts that run
+ *  the ship down. The Dreadnought also sheds weavers when it unleashes (see BOSS). */
 export const DRONE = {
   hunter: {
     radius: 18, hp: 2, points: 150, speed: 130, speedPerWave: 8,
@@ -106,6 +109,16 @@ export const DRONE = {
     /** The dash: a telegraphed half-second of flashing, then this speed, locked on. */
     dashSpeed: 470, windupSeconds: 0.5, dashSeconds: 0.45, dashCooldown: 2.3,
     dashRange: 430,
+  },
+  splitter: {
+    radius: 24, hp: 3, points: 300, speed: 92, speedPerWave: 4, standOff: 250,
+    /** How many minis the burst pod sheds when it dies. */
+    minis: 2,
+  },
+  mini: {
+    radius: 11, hp: 1, points: 100, speed: 238, speedPerWave: 4,
+    /** The shove a newborn mini gets, away from its dead parent's heart. */
+    bornSpeed: 190,
   },
   bulletSpeed: 300,
   bulletRadius: 6,
@@ -133,6 +146,45 @@ export const BOSS = {
   bulletSpeed: 305,
   /** Every fifth wave is a Dreadnought wave. */
   every: 5,
+  /** Phase two: at half hull the Dreadnought stops, flashes a warning for this
+   *  long (it does not fire while it gathers itself — the telegraph is the
+   *  fairness), then unleashes: it sheds a flight of weavers and its radial
+   *  bursts grow denser and come faster for the rest of the fight. */
+  phase2Below: 0.5,
+  phase2WarnSeconds: 1.0,
+  phase2Weavers: 3,
+  phase2FireInterval: 1.02,
+  phase2BurstCount: 16,
+};
+
+/** The bomb: a limited screen-clear carried on the ship, fired with B. It
+ *  destroys everything hostile within its radius of the ship — rocks and drones
+ *  that were there when it went off (what they split or shed in dying survives),
+ *  every enemy shot on the field, and a solid bite out of the Dreadnought.
+ *  Bombs are earned by playing well, never bought: the combo reaching a
+ *  milestone arms one, and so does clearing a wave with the combo still high. */
+export const BOMB = {
+  /** Blast radius around the ship, in pixels. */
+  radius: 340,
+  /** Bombs the ship launches with, and the most it can ever hold. */
+  startStock: 1,
+  maxStock: 3,
+  /** Hull points the blast takes off the Dreadnought when it is in reach. */
+  bossDamage: 10,
+  /** Combo multipliers that arm a bomb the moment the combo climbs to them. */
+  earnAtCombo: [4, 8],
+  /** Clearing a wave with at least this combo arms a bomb too. */
+  waveClearCombo: 4,
+};
+
+/** Hit-stop: the whole world freezes for this long on the deaths that matter.
+ *  A few hundredths of a second is all it takes for a kill to land in the hands. */
+export const HITSTOP = {
+  drone: 0.045,
+  splitter: 0.055,
+  bigRock: 0.03,
+  bossDown: 0.09,
+  bomb: 0.06,
 };
 
 /** Power-ups dropped by destroyed asteroids and drones. */
@@ -184,7 +236,7 @@ export const METEOR = {
 };
 
 /** How many particles the pools hold; allocated once, at boot. */
-export const POOL = { bullets: 128, enemyBullets: 96, pods: 10, asteroids: 40, drones: 10, powerups: 8, particles: 384, rings: 24 };
+export const POOL = { bullets: 128, enemyBullets: 96, pods: 10, asteroids: 40, drones: 12, powerups: 8, particles: 512, rings: 24 };
 
 export const PALETTE = {
   backdrop: '#04050d',
@@ -209,6 +261,11 @@ export const PALETTE = {
   weaverCore: '#d9ffee',
   charger: '#ffb03a',
   chargerCore: '#fff0d6',
+  splitter: '#ff7a29',
+  splitterCore: '#fff1de',
+  mini: '#ffa25e',
+  miniCore: '#fff6ea',
+  bomb: '#ffe95e',
   boss: '#ff3860',
   bossCore: '#ffe3ea',
   shield: '#59ff8a',

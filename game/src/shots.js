@@ -1,11 +1,17 @@
-// The screenshot scenes behind ?shot=start|play|action|end. Each one plays the real
-// rules forward from a fresh world for a fixed number of steps, steered by a simple
-// autopilot (chase the nearest cargo pod, keep clear of asteroids, shoot at the nearest
-// hazard), so the frame is what a short game really looks like and the same seed always
-// gives the same frame. The action scene jumps straight to a Dreadnought wave, so the
-// capital ship and its health bar are in the shot. The end scene's pilot is careless,
-// so it is caught out once the field fills up, as a hurried player is.
-import { FIELD, SHIP, STEP } from './config.js';
+// The screenshot scenes behind ?shot=start|play|action|end|boss2|shower|bomb|late.
+// Each one plays the real rules forward from a fresh world for a fixed number of
+// steps, steered by a simple autopilot (chase the nearest cargo pod, keep clear of
+// asteroids, shoot at the nearest hazard), so the frame is what a short game really
+// looks like and the same seed always gives the same frame. The action scene jumps
+// straight to a Dreadnought wave, so the capital ship and its health bar are in the
+// shot. The end scene's pilot is careless, so it is caught out once the field fills
+// up, as a hurried player is. The v4 scenes stage the new drama: boss2 wears the
+// Dreadnought down to its unleashing and catches the brood mid-burst, shower dashes
+// through a meteor stream, bomb catches the detonation's flash and rings a breath
+// after they fire, and late opens a dense ninth wave with splitters on the field.
+// Staged pilots are topped back up to a full set of ships when hit — a screenshot
+// of a game-over panel over the moment it was staged for would be a poor trade.
+import { BOMB, FIELD, LIVES, SHIP, STEP } from './config.js';
 import { EVENT_OVER } from './world.js';
 import { SCREEN_OVER, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
 
@@ -147,12 +153,117 @@ function carelessPilot(state) {
   };
 }
 
+/** Open `wave` over a cleared field, the staging licence every scene takes. */
+function openWave(world, wave) {
+  for (const rock of world.state.asteroids) rock.active = false;
+  for (const drone of world.state.drones) drone.active = false;
+  world.startWave(wave);
+}
+
+/** The Dreadnought, unleashed: the pilot fights wave 5 honestly for a stretch;
+ *  if the boss is still above half hull after that, staging wears it to the line
+ *  so the telegraph and the brood are what the frame catches, mid-burst. */
+function stageBoss2(world) {
+  openWave(world, 5);
+  const state = world.state;
+  let unleashedAt = -1;
+  for (let index = 0; index < 150 / STEP; index += 1) {
+    const t = index * STEP;
+    if (state.boss.active && !state.boss.phase2 && state.boss.phase2Warn <= 0
+      && t > 8 && state.boss.hp > state.boss.maxHp * 0.5) {
+      state.boss.hp = Math.ceil(state.boss.maxHp * 0.5);
+    }
+    world.step(STEP, autopilot(state, HORIZON_ACTION, false), false);
+    if (state.lives < LIVES) state.lives = LIVES;
+    if (state.boss.phase2 && unleashedAt < 0) unleashedAt = t;
+    if (unleashedAt >= 0 && t - unleashedAt > 1.15) break;
+    if (!state.boss.active && unleashedAt < 0) break;
+  }
+  return { screen: SCREEN_PLAY, best: state.score };
+}
+
+/** A dash through the rain: wave 3 with the shower called in early; once the
+ *  rocks are falling thick, the pilot dashes across the stream and the frame
+ *  catches the streaks crossing it. */
+function stageShower(world) {
+  openWave(world, 3);
+  const state = world.state;
+  state.showerTimer = 0.05;
+  let dashAt = -1;
+  for (let index = 0; index < 90 / STEP; index += 1) {
+    const t = index * STEP;
+    let control = autopilot(state, HORIZON_PLAY, true);
+    if (dashAt < 0 && state.showerSpawn > 0 && state.ship.dashTime <= 0 && state.ship.dashCooldown <= 0) {
+      let falling = 0;
+      for (const rock of state.asteroids) if (rock.active && rock.vy > 200) falling += 1;
+      if (falling >= 4) control = { ...control, mx: 1, my: 0.25, dash: true };
+    }
+    world.step(STEP, control, false);
+    if (state.lives < LIVES) state.lives = LIVES;
+    // Only a dash inside the rain counts: the autopilot also dashes on its own
+    // during the wave intro, and a frame of the banner is not the scene.
+    if (dashAt < 0 && state.showerSpawn > 0 && state.ship.dashTime > 0) dashAt = t;
+    if (dashAt >= 0 && t - dashAt > 0.1) break;
+    if (dashAt < 0 && state.showerSpawn > 0 && t > 40) break;
+  }
+  return { screen: SCREEN_PLAY, best: state.score };
+}
+
+/** The detonation: a dense eighth wave, a racked bomb, and a pilot who waits
+ *  until the field around the ship is worth clearing — then the frame stops a
+ *  breath after the flash, with the rings still swelling. */
+function stageBomb(world) {
+  openWave(world, 8);
+  const state = world.state;
+  state.bombs = 2;
+  let boomAt = -1;
+  for (let index = 0; index < 60 / STEP; index += 1) {
+    const t = index * STEP;
+    let control = autopilot(state, HORIZON_PLAY, true);
+    if (boomAt < 0 && t > 5 && state.bombs > 0) {
+      let near = 0;
+      for (const rock of state.asteroids) {
+        if (rock.active && Math.hypot(rock.x - state.ship.x, rock.y - state.ship.y) <= BOMB.radius) near += 1;
+      }
+      for (const drone of state.drones) {
+        if (drone.active && Math.hypot(drone.x - state.ship.x, drone.y - state.ship.y) <= BOMB.radius) near += 1;
+      }
+      if (near >= (t > 20 ? 3 : 5)) control = { ...control, bomb: true };
+    }
+    const before = state.bombs;
+    world.step(STEP, control, false);
+    if (state.lives < LIVES) state.lives = LIVES;
+    if (boomAt < 0 && state.bombs < before) boomAt = t;
+    if (boomAt >= 0 && t - boomAt > 0.22) break;
+  }
+  return { screen: SCREEN_PLAY, best: state.score };
+}
+
+/** The late field: wave 9 at full density — splitters, chargers, weavers and a
+ *  sky of rock — played honestly for a few seconds. (Not longer: the autopilot
+ *  aims at the nearest hazard, and given time it thins the drones out of the
+ *  very frame they were staged for.) */
+function stageLate(world) {
+  openWave(world, 9);
+  const state = world.state;
+  for (let index = 0; index < 9.5 / STEP; index += 1) {
+    world.step(STEP, autopilot(state, HORIZON_PLAY, true), false);
+    if (state.lives < LIVES) state.lives = LIVES;
+  }
+  return { screen: SCREEN_PLAY, best: state.score };
+}
+
 /**
- * Set `world` to the named scene (start, play, action or end; any other name is start)
- * and return the screen to draw over it and the best score to show.
+ * Set `world` to the named scene (start, play, action, end, boss2, shower, bomb
+ * or late; any other name is start) and return the screen to draw over it and
+ * the best score to show.
  */
 export function stageShot(name, world) {
   world.reset();
+  if (name === 'boss2') return stageBoss2(world);
+  if (name === 'shower') return stageShower(world);
+  if (name === 'bomb') return stageBomb(world);
+  if (name === 'late') return stageLate(world);
   if (name !== 'play' && name !== 'action' && name !== 'end') {
     for (let index = 0; index < START_SECONDS / STEP; index += 1) {
       world.step(STEP, { mx: 0, my: 0, fire: false, dash: false, ax: 640, ay: 200 }, true);

@@ -1,12 +1,14 @@
 // Drawing only: the world's state and the current screen in, pixels out. The 1280x720
 // playfield is scaled to fit the window and centred, the margin filled with the backdrop
-// colour. Neon vector shapes with glow, a parallax starfield under drifting nebulae and
-// a rim-lit planet, thruster flames and dash streaks on the ship, shockwave rings from
-// the big deaths, a HUD with score, wave, lives and combo pips, the Dreadnought's health
-// bar while it is on the field, and panels for title, pause and game over. Text that
-// holds a number is rebuilt only when the number changes, so a frame allocates nothing.
+// colour. Neon vector shapes with glow, a parallax starfield that answers the ship's
+// movement under drifting nebulae and a rim-lit planet, thruster flames and dash streaks
+// on the ship, shockwave rings from the big deaths, a bomb flash that whites the field
+// out for a breath, a HUD with score, wave, lives, combo pips, the dash drive and the
+// bomb rack, the Dreadnought's health bar while it is on the field, and panels for
+// title, pause and game over. Text that holds a number is rebuilt only when the number
+// changes, so a frame allocates nothing.
 
-import { BOSS, BUTTONS, DASH, FIELD, FONT, LIVES_MAX, PALETTE, POD, SHIP } from './config.js';
+import { BOMB, BOSS, BUTTONS, DASH, FIELD, FONT, LIVES_MAX, PALETTE, POD, SHIP } from './config.js';
 
 export const SCREEN_TITLE = 'title';
 export const SCREEN_PLAY = 'play';
@@ -78,7 +80,8 @@ export function createRenderer(canvas) {
     context.shadowBlur = blur;
   }
 
-  function drawBackground(elapsed) {
+  function drawBackground(state) {
+    const elapsed = state.elapsed;
     const gradient = context.createLinearGradient(0, 0, 0, FIELD.height);
     gradient.addColorStop(0, PALETTE.space);
     gradient.addColorStop(1, PALETTE.backdrop);
@@ -97,14 +100,20 @@ export function createRenderer(canvas) {
     nebula(1060 + Math.cos(elapsed * 0.013) * 52, 560 + Math.sin(elapsed * 0.019) * 34, 360, 'rgba(58,15,61,0.5)');
     nebula(700 + Math.sin(elapsed * 0.011 + 2.1) * 60, 640 + Math.cos(elapsed * 0.015 + 1.2) * 22, 300, 'rgba(16,58,64,0.42)');
     drawPlanet(elapsed);
-    // Stars drift down slowly, each layer at its own speed, twinkling.
+    // Stars drift down slowly, each layer at its own speed, twinkling — and each
+    // layer also answers the ship: the nearer the layer, the more the field
+    // slides against the ship's position, so flying feels like moving through
+    // depth rather than across a backdrop.
+    const parallax = [0.015, 0.04, 0.09];
     for (const star of stars) {
       const speed = [6, 12, 22][star.layer];
-      const y = (star.y + elapsed * speed) % FIELD.height;
+      const shift = parallax[star.layer];
+      const x = (((star.x - state.ship.x * shift) % FIELD.width) + FIELD.width) % FIELD.width;
+      const y = (((star.y + elapsed * speed - state.ship.y * shift * 0.6) % FIELD.height) + FIELD.height) % FIELD.height;
       const alpha = 0.45 + 0.4 * Math.sin(elapsed * 1.5 + star.twinkle * 6.28);
       context.globalAlpha = alpha;
       context.fillStyle = star.layer === 2 ? '#cfe9ff' : '#8fa8cc';
-      context.fillRect(star.x, y, star.size, star.size);
+      context.fillRect(x, y, star.size, star.size);
     }
     context.globalAlpha = 1;
   }
@@ -290,9 +299,72 @@ export function createRenderer(canvas) {
     context.restore();
   }
 
+  /** The splitter, drawn on its own: a fat brood pod, its hull a ring of bumps
+   *  that breathes, and inside it the two minis it will shed — pale darts that
+   *  brighten and dim as if straining to get out. What it will become is written
+   *  on it before it dies; nothing about the burst is a surprise. */
+  function drawSplitter(drone, elapsed) {
+    context.save();
+    context.translate(drone.x, drone.y);
+    const pulse = 1 + 0.05 * Math.sin(elapsed * 4 + drone.phase);
+    context.scale(pulse, pulse);
+    glow(PALETTE.splitter, 16);
+    context.fillStyle = '#331a08';
+    context.strokeStyle = PALETTE.splitter;
+    context.lineWidth = 3;
+    context.beginPath();
+    const bumps = 9;
+    for (let i = 0; i < bumps; i += 1) {
+      const angle = (i / bumps) * Math.PI * 2 + drone.phase;
+      const wobble = i % 2 === 0 ? 1 : 0.86;
+      const px = Math.cos(angle) * drone.radius * wobble;
+      const py = Math.sin(angle) * drone.radius * wobble;
+      if (i === 0) context.moveTo(px, py);
+      else context.lineTo(px, py);
+    }
+    context.closePath();
+    context.fill();
+    context.stroke();
+    glow(PALETTE.splitter, 0);
+    if (drone.flash > 0) {
+      context.globalAlpha = Math.min(1, drone.flash / 0.09) * 0.65;
+      context.fillStyle = '#ffffff';
+      context.fill();
+      context.globalAlpha = 1;
+    }
+    // The unborn minis: two pale darts facing the way the pod faces, straining.
+    const strain = 0.55 + 0.45 * Math.sin(elapsed * 6 + drone.phase);
+    context.rotate(drone.angle);
+    for (const side of [-8, 8]) {
+      context.save();
+      context.translate(2, side);
+      context.globalAlpha = strain;
+      context.fillStyle = PALETTE.mini;
+      context.beginPath();
+      context.moveTo(10, 0);
+      context.lineTo(-7, -5.5);
+      context.lineTo(-4, 0);
+      context.lineTo(-7, 5.5);
+      context.closePath();
+      context.fill();
+      context.restore();
+    }
+    context.fillStyle = PALETTE.splitterCore;
+    context.beginPath();
+    context.arc(0, 0, 4, 0, Math.PI * 2);
+    context.fill();
+    context.restore();
+  }
+
   /** Each drone kind has its own silhouette and colour, readable at a glance:
-   *  the magenta hunter dart, the green weaver crescent, the amber charger wedge. */
+   *  the magenta hunter dart, the green weaver crescent, the amber charger wedge,
+   *  the orange brood pod of the splitter — fat and round, with the two minis it
+   *  will shed showing through its hull — and the mini itself, a small pale dart. */
   function drawDrone(drone, elapsed) {
+    if (drone.kind === 'splitter') {
+      drawSplitter(drone, elapsed);
+      return;
+    }
     context.save();
     context.translate(drone.x, drone.y);
     context.rotate(drone.angle);
@@ -300,6 +372,7 @@ export function createRenderer(canvas) {
     let core = PALETTE.hunterCore;
     if (drone.kind === 'weaver') { body = PALETTE.weaver; core = PALETTE.weaverCore; }
     if (drone.kind === 'charger') { body = PALETTE.charger; core = PALETTE.chargerCore; }
+    if (drone.kind === 'mini') { body = PALETTE.mini; core = PALETTE.miniCore; }
     // A charger about to dash flashes fast: the warning is the drawing, not a caption.
     if (drone.kind === 'charger' && drone.mode === 'windup' && Math.floor(elapsed * 14) % 2 === 0) {
       body = '#ffffff';
@@ -307,7 +380,12 @@ export function createRenderer(canvas) {
     glow(body, 16);
     context.fillStyle = body;
     context.beginPath();
-    if (drone.kind === 'weaver') {
+    if (drone.kind === 'mini') {
+      context.moveTo(13, 0);
+      context.lineTo(-9, -7);
+      context.lineTo(-5, 0);
+      context.lineTo(-9, 7);
+    } else if (drone.kind === 'weaver') {
       context.moveTo(18, 0);
       context.quadraticCurveTo(2, -6, -14, -16);
       context.quadraticCurveTo(-6, 0, -14, 16);
@@ -366,15 +444,25 @@ export function createRenderer(canvas) {
     context.save();
     context.translate(boss.x, boss.y);
     glow(PALETTE.boss, 22);
-    // Rotating armour segments around the hull.
+    // Rotating armour segments around the hull — spinning far faster once the
+    // Dreadnought has unleashed, and joined by a second, counter-rotating ring.
     context.strokeStyle = PALETTE.boss;
     context.lineWidth = 7;
-    const ringSpin = state.elapsed * 0.35;
+    const ringSpin = state.elapsed * (boss.phase2 ? 0.95 : 0.35);
     for (let i = 0; i < 6; i += 1) {
       const from = ringSpin + (i / 6) * Math.PI * 2;
       context.beginPath();
       context.arc(0, 0, BOSS.radius + 12, from, from + 0.62);
       context.stroke();
+    }
+    if (boss.phase2) {
+      context.lineWidth = 4;
+      for (let i = 0; i < 8; i += 1) {
+        const from = -ringSpin * 0.7 + (i / 8) * Math.PI * 2;
+        context.beginPath();
+        context.arc(0, 0, BOSS.radius + 24, from, from + 0.4);
+        context.stroke();
+      }
     }
     // The hull: a broad hexagon, dark inside, boss-red at the edge.
     context.fillStyle = '#2a0a16';
@@ -397,19 +485,27 @@ export function createRenderer(canvas) {
       context.fill();
       context.globalAlpha = 1;
     }
+    // The phase-two telegraph: while the warning runs, the whole hull strobes
+    // white — a full second of it, impossible to miss, before the brood sheds.
+    if (boss.phase2Warn > 0 && Math.floor(state.elapsed * 12) % 2 === 0) {
+      context.globalAlpha = 0.5;
+      context.fillStyle = '#ffffff';
+      context.fill();
+      context.globalAlpha = 1;
+    }
     // Wing guns.
     context.fillStyle = PALETTE.boss;
     context.fillRect(-BOSS.radius - 6, 8, 16, 10);
     context.fillRect(BOSS.radius - 10, 8, 16, 10);
-    // The eye, tracking the ship.
+    // The eye, tracking the ship — wider and angrier once it has unleashed.
     const look = Math.atan2(state.ship.y - boss.y, state.ship.x - boss.x);
     context.fillStyle = PALETTE.bossCore;
     context.beginPath();
-    context.arc(Math.cos(look) * 9, Math.sin(look) * 7, 13, 0, Math.PI * 2);
+    context.arc(Math.cos(look) * 9, Math.sin(look) * 7, boss.phase2 ? 16 : 13, 0, Math.PI * 2);
     context.fill();
     context.fillStyle = PALETTE.boss;
     context.beginPath();
-    context.arc(Math.cos(look) * 13, Math.sin(look) * 10, 6, 0, Math.PI * 2);
+    context.arc(Math.cos(look) * 13, Math.sin(look) * 10, boss.phase2 ? 8 : 6, 0, Math.PI * 2);
     context.fill();
     context.restore();
   }
@@ -511,8 +607,19 @@ export function createRenderer(canvas) {
     context.fillRect(0, 0, FIELD.width, FIELD.height);
   }
 
+  /** The bomb's flash: the whole field whites out for a breath, then lets go.
+   *  It is the detonation's first frame — the rings and the cleared field are
+   *  what it reveals as it fades. */
+  function drawBombFlash(state) {
+    if (state.flashWhite <= 0) return;
+    context.globalAlpha = Math.min(1, state.flashWhite / 0.35) * 0.85;
+    context.fillStyle = '#ffffff';
+    context.fillRect(0, 0, FIELD.width, FIELD.height);
+    context.globalAlpha = 1;
+  }
+
   function drawField(state) {
-    drawBackground(state.elapsed);
+    drawBackground(state);
     for (const pod of state.pods) if (pod.active) drawPod(pod);
     for (const rock of state.asteroids) if (rock.active) drawAsteroid(rock);
     for (const drone of state.drones) if (drone.active) drawDrone(drone, state.elapsed);
@@ -523,6 +630,7 @@ export function createRenderer(canvas) {
     drawParticles(state);
     drawRings(state);
     drawDamageVignette(state);
+    drawBombFlash(state);
   }
 
   function drawShipIcon(x, y, size, color) {
@@ -611,6 +719,41 @@ export function createRenderer(canvas) {
       context.fillRect(86, y, 64, 7);
       context.fillStyle = ready ? PALETTE.dash : PALETTE.muted;
       context.fillRect(86, y, 64 * fraction, 7);
+      slot += 1;
+    }
+    // The bomb rack, under the dash drive: one filled charge for each bomb
+    // carried, an empty ring for each slot still to earn, and the key named —
+    // a screen-clear the player forgets they hold might as well not exist.
+    {
+      const y = FIELD.height - 24 - slot * 28;
+      const armed = state.bombs > 0;
+      text('BOMB [B]', 24, y - 6, 18, armed ? PALETTE.bomb : PALETTE.muted, 'left');
+      for (let index = 0; index < BOMB.maxStock; index += 1) {
+        const cx = 128 + index * 26;
+        const cy = y + 3;
+        context.beginPath();
+        context.arc(cx, cy, 8, 0, Math.PI * 2);
+        if (index < state.bombs) {
+          glow(PALETTE.bomb, 10);
+          context.fillStyle = PALETTE.bomb;
+          context.fill();
+          glow(PALETTE.bomb, 0);
+        } else {
+          context.strokeStyle = '#2a3040';
+          context.lineWidth = 2;
+          context.stroke();
+        }
+      }
+    }
+    // A centre banner for the moments that change the fight — the Dreadnought
+    // unleashing above all: big, brief, and gone before it can hide anything.
+    if (state.bannerTimer > 0 && state.banner !== '') {
+      const alpha = Math.min(1, state.bannerTimer / 0.5);
+      context.save();
+      context.globalAlpha = alpha;
+      glow(PALETTE.danger, 16);
+      text(state.banner, FIELD.width / 2, 168, 34, PALETTE.danger, 'center');
+      context.restore();
     }
     // A meteor shower on its way gets its own warning under the score, distinct
     // from the wave banners: the rocks fall from the top, so look up.
@@ -687,11 +830,11 @@ export function createRenderer(canvas) {
   const TITLE_LINES = [
     'Pilot a salvage ship through the debris field.',
     'Chain cargo pods into a combo up to x8 — kills keep it alive.',
-    'Near misses pay a graze bonus. Thread the rocks, do not hug the walls.',
-    'Hunters, weavers and chargers hunt you; every 5th wave, the Dreadnought.',
-    'Long waves bring meteor showers. Power-ups: S shield · R rapid · M magnet ·',
-    'T twin cannon · + extra ship. Dash on Shift: untouchable, straight through.',
-    'Move: WASD or arrows · Aim: mouse · Fire: click or Space · Pause: P · Mute: M',
+    'Combo milestones arm a bomb: B clears everything hostile around you.',
+    'Hunters, weavers, chargers — and splitters that burst into twin minis.',
+    'Every 5th wave the Dreadnought; at half hull it unleashes its brood.',
+    'Power-ups: S shield · R rapid · M magnet · T twin cannon · + extra ship.',
+    'Move: WASD · Aim: mouse · Fire: click/Space · Dash: Shift · Bomb: B · P pause',
     '',
   ];
   const PAUSED_LINES = ['The debris will wait for you.'];
